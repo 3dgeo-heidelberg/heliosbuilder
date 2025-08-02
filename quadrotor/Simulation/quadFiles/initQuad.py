@@ -9,7 +9,7 @@ Please feel free to use and modify this, but keep the above information. Thanks!
 import numpy as np
 from numpy import pi
 from numpy.linalg import inv
-from .. import utils
+from .. import quadUtils
 from .. import config
 
 
@@ -112,7 +112,7 @@ def init_state(params):
     theta0 = 0.  # rad
     psi0   = 0.  # rad
 
-    quat = utils.YPRToQuat(psi0, theta0, phi0)
+    quat = quadUtils.YPRToQuat(psi0, theta0, phi0)
     
     if (config.orient == "ENU"):
         z0 = -z0

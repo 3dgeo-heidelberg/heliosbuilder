@@ -1,0 +1,16 @@
+{
+  "simulation": {
+    "Ti": 0.0,
+    "Ts": 0.005,
+    "Tf": 20.0,
+    "ifsave": 0
+  },
+  "trajectory_settings": {
+    "ctrlType": "xyz_pos",
+    "trajSelectionType": {
+      "position": 5,
+      "yaw": 3,
+      "timing": 1
+    }
+  }
+}

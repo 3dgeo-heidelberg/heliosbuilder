@@ -14,9 +14,10 @@ import cProfile
 from .trajectory import Trajectory
 from .ctrl import Control
 from .quadFiles.quad import Quadcopter
-from .utils.windModel import Wind
-from . import utils
+from .quadUtils.windModel import Wind
+from . import quadUtils
 from . import config
+import utils
 
 def quad_sim(t, Ts, quad, ctrl, wind, traj):
     
@@ -36,34 +37,38 @@ def quad_sim(t, Ts, quad, ctrl, wind, traj):
     return t
     
 
-def main(plot_all = False):
+def main(config_file):
     start_time = time.time()
+    traj_config = utils.read_json(config_file)
 
     # Simulation Setup
-    # --------------------------- 
-    Ti = 0
-    Ts = 0.005
-    Tf = 20
-    ifsave = 0
+    # ---------------------------
+    simulation = traj_config["simulation"]
+    Ti = simulation["Ti"]#0          # Time initial
+    Ts = simulation["Ts"]#0.005      # Time step
+    Tf = simulation["Tf"]#20         # Time of flight
 
     # Choose trajectory settings
     # --------------------------- 
-    ctrlOptions = ["xyz_pos", "xy_vel_z_pos", "xyz_vel"]
     trajSelect = np.zeros(3)
 
     # Select Control Type             (0: xyz_pos,                  1: xy_vel_z_pos,            2: xyz_vel)
-    ctrlType = ctrlOptions[0]   
+    ctrlType = traj_config["trajectory_settings"]["ctrlType"]
     # Select Position Trajectory Type (0: hover,                    1: pos_waypoint_timed,      2: pos_waypoint_interp,    
     #                                  3: minimum velocity          4: minimum accel,           5: minimum jerk,           6: minimum snap
     #                                  7: minimum accel_stop        8: minimum jerk_stop        9: minimum snap_stop
     #                                 10: minimum jerk_full_stop   11: minimum snap_full_stop
     #                                 12: pos_waypoint_arrived     13: pos_waypoint_arrived_wait
-    trajSelect[0] = 5         
+    trajSelectionType = traj_config["trajectory_settings"]["trajSelectionType"]
+    trajSelect[0] = trajSelectionType["position"] #5
     # Select Yaw Trajectory Type      (0: none                      1: yaw_waypoint_timed,      2: yaw_waypoint_interp     3: follow          4: zero)
-    trajSelect[1] = 3           
+    trajSelect[1] = trajSelectionType["yaw"] #3           
     # Select if waypoint time is used, or if average speed is used to calculate waypoint time   (0: waypoint time,   1: average speed)
-    trajSelect[2] = 1           
+    trajSelect[2] = trajSelectionType["timing"] #1           
     print("Control type: {}".format(ctrlType))
+    print("Position trajectory type: {}".format(int(trajSelect[0])))
+    print("Yaw trajectory type: {}".format(int(trajSelect[1])))
+    print("Time selection type: {}".format(int(trajSelect[2])))
 
     # Initialize Quadcopter, Controller, Wind, Result Matrixes
     # ---------------------------
@@ -80,7 +85,7 @@ def main(plot_all = False):
     # ---------------------------
     ctrl.controller(traj, quad, sDes, Ts)
     
-    # Initialize Result Matrixes
+    # Initialize Result Matrices
     # ---------------------------
     numTimeStep = int(Tf/Ts+1)
 
@@ -140,13 +145,13 @@ def main(plot_all = False):
     end_time = time.time()
     print("Simulated {:.2f}s in {:.6f}s.".format(t, end_time - start_time))
 
-    if plot_all:
+    if False:
         # View Results
         # ---------------------------
 
-        utils.fullprint(sDes_traj_all[:,3:6])
-        utils.makeFigures(quad.params, t_all, pos_all, vel_all, quat_all, omega_all, euler_all, w_cmd_all, wMotor_all, thr_all, tor_all, sDes_traj_all, sDes_calc_all)
-        ani = utils.sameAxisAnimation(t_all, traj.wps, pos_all, quat_all, sDes_traj_all, Ts, quad.params, traj.xyzType, traj.yawType, ifsave)
+        quadUtils.fullprint(sDes_traj_all[:,3:6])
+        quadUtils.makeFigures(quad.params, t_all, pos_all, vel_all, quat_all, omega_all, euler_all, w_cmd_all, wMotor_all, thr_all, tor_all, sDes_traj_all, sDes_calc_all)
+        ani = quadUtils.sameAxisAnimation(t_all, traj.wps, pos_all, quat_all, sDes_traj_all, Ts, quad.params, traj.xyzType, traj.yawType)
         plt.show()
 
     euler_all_deg = np.degrees(euler_all)

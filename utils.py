@@ -1,3 +1,4 @@
+import json
 import csv
 import numpy as np
 
@@ -10,3 +11,10 @@ def write_trajectory(trajectory_file, time, roll, pitch, yaw, x, y, z):
         writer = csv.writer(f)
         for row in traj:
             writer.writerow([f"{v:.6f}" for v in row])
+
+
+def read_json(config_file):
+    with open(config_file, 'r') as file:
+        data = json.load(file)
+    
+    return data

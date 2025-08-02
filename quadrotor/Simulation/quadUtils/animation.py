@@ -12,12 +12,12 @@ import matplotlib.pyplot as plt
 import mpl_toolkits.mplot3d.axes3d as p3
 from matplotlib import animation
 
-from .. import utils
+from .. import quadUtils
 from .. import config
 
 numFrames = 8
 
-def sameAxisAnimation(t_all, waypoints, pos_all, quat_all, sDes_tr_all, Ts, params, xyzType, yawType, ifsave):
+def sameAxisAnimation(t_all, waypoints, pos_all, quat_all, sDes_tr_all, Ts, params, xyzType, yawType):
 
     x = pos_all[:,0]
     y = pos_all[:,1]
@@ -133,7 +133,7 @@ def sameAxisAnimation(t_all, waypoints, pos_all, quat_all, sDes_tr_all, Ts, para
             z_from0 = -z_from0
             quat = np.array([quat[0], -quat[1], -quat[2], quat[3]])
     
-        R = utils.quat2Dcm(quat)    
+        R = quadUtils.quat2Dcm(quat)    
         motorPoints = np.array([[dxm, -dym, dzm], [0, 0, 0], [dxm, dym, dzm], [-dxm, dym, dzm], [0, 0, 0], [-dxm, -dym, dzm]])
         motorPoints = np.dot(R, np.transpose(motorPoints))
         motorPoints[0,:] += x 
@@ -166,8 +166,7 @@ def sameAxisAnimation(t_all, waypoints, pos_all, quat_all, sDes_tr_all, Ts, para
     # Creating the Animation object
     line_ani = animation.FuncAnimation(fig, updateLines, init_func=ini_plot, frames=len(t_all[0:-2:numFrames]), interval=(Ts*1000*numFrames), blit=False)
     
-    if (ifsave):
-        line_ani.save('Gifs/Raw/animation_{0:.0f}_{1:.0f}.gif'.format(xyzType,yawType), dpi=80, writer='imagemagick', fps=25)
+    line_ani.save('Gifs/Raw/animation_{0:.0f}_{1:.0f}.gif'.format(xyzType,yawType), dpi=80, writer='imagemagick', fps=25)
         
     plt.show()
     return line_ani

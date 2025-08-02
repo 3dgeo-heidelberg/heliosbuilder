@@ -16,7 +16,7 @@ import numpy as np
 from numpy import pi
 from numpy import sin, cos, tan, sqrt
 from numpy.linalg import norm
-from . import utils
+from . import quadUtils
 from . import config
 
 rad2deg = 180.0/pi
@@ -150,7 +150,7 @@ class Control:
 
         # Mixer
         # --------------------------- 
-        self.w_cmd = utils.mixerFM(quad, norm(self.thrust_sp), self.rateCtrl)
+        self.w_cmd = quadUtils.mixerFM(quad, norm(self.thrust_sp), self.rateCtrl)
         
         # Add calculated Desired States
         # ---------------------------         
@@ -255,7 +255,7 @@ class Control:
         yaw_sp = self.eul_sp[2]
 
         # Desired body_z axis direction
-        body_z = -utils.vectNormalize(self.thrust_sp)
+        body_z = -quadUtils.vectNormalize(self.thrust_sp)
         if (config.orient == "ENU"):
             body_z = -body_z
         
@@ -264,7 +264,7 @@ class Control:
         
         # Desired body_x axis direction
         body_x = np.cross(y_C, body_z)
-        body_x = utils.vectNormalize(body_x)
+        body_x = quadUtils.vectNormalize(body_x)
         
         # Desired body_y axis direction
         body_y = np.cross(body_z, body_x)
@@ -273,14 +273,14 @@ class Control:
         R_sp = np.array([body_x, body_y, body_z]).T
 
         # Full desired quaternion (full because it considers the desired Yaw angle)
-        self.qd_full = utils.RotToQuat(R_sp)
+        self.qd_full = quadUtils.RotToQuat(R_sp)
         
         
     def attitude_control(self, quad, Ts):
 
         # Current thrust orientation e_z and desired thrust orientation e_z_d
         e_z = quad.dcm[:,2]
-        e_z_d = -utils.vectNormalize(self.thrust_sp)
+        e_z_d = -quadUtils.vectNormalize(self.thrust_sp)
         if (config.orient == "ENU"):
             e_z_d = -e_z_d
 
@@ -288,20 +288,20 @@ class Control:
         qe_red = np.zeros(4)
         qe_red[0] = np.dot(e_z, e_z_d) + sqrt(norm(e_z)**2 * norm(e_z_d)**2)
         qe_red[1:4] = np.cross(e_z, e_z_d)
-        qe_red = utils.vectNormalize(qe_red)
+        qe_red = quadUtils.vectNormalize(qe_red)
         
         # Reduced desired quaternion (reduced because it doesn't consider the desired Yaw angle)
-        self.qd_red = utils.quatMultiply(qe_red, quad.quat)
+        self.qd_red = quadUtils.quatMultiply(qe_red, quad.quat)
 
         # Mixed desired quaternion (between reduced and full) and resulting desired quaternion qd
-        q_mix = utils.quatMultiply(utils.inverse(self.qd_red), self.qd_full)
+        q_mix = quadUtils.quatMultiply(quadUtils.inverse(self.qd_red), self.qd_full)
         q_mix = q_mix*np.sign(q_mix[0])
         q_mix[0] = np.clip(q_mix[0], -1.0, 1.0)
         q_mix[3] = np.clip(q_mix[3], -1.0, 1.0)
-        self.qd = utils.quatMultiply(self.qd_red, np.array([cos(self.yaw_w*np.arccos(q_mix[0])), 0, 0, sin(self.yaw_w*np.arcsin(q_mix[3]))]))
+        self.qd = quadUtils.quatMultiply(self.qd_red, np.array([cos(self.yaw_w*np.arccos(q_mix[0])), 0, 0, sin(self.yaw_w*np.arcsin(q_mix[3]))]))
 
         # Resulting error quaternion
-        self.qe = utils.quatMultiply(utils.inverse(quad.quat), self.qd)
+        self.qe = quadUtils.quatMultiply(quadUtils.inverse(quad.quat), self.qd)
 
         # Create rate setpoint from quaternion error
         self.rate_sp = (2.0*np.sign(self.qe[0])*self.qe[1:4])*att_P_gain
@@ -310,7 +310,7 @@ class Control:
         self.yawFF = np.clip(self.yawFF, -rateMax[2], rateMax[2])
 
         # Add Yaw rate feed-forward
-        self.rate_sp += utils.quat2Dcm(utils.inverse(quad.quat))[:,2]*self.yawFF
+        self.rate_sp += quadUtils.quat2Dcm(quadUtils.inverse(quad.quat))[:,2]*self.yawFF
 
         # Limit rate setpoint
         self.rate_sp = np.clip(self.rate_sp, -rateMax, rateMax)
