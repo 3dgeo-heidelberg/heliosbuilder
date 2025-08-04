@@ -1,16 +1,11 @@
 {
   "simulation": {
-    "Ti": 0.0,
-    "Ts": 0.005,
-    "Tf": 20.0,
-    "ifsave": 0
-  },
-  "trajectory_settings": {
-    "ctrlType": "xyz_pos",
-    "trajSelectionType": {
-      "position": 3,
-      "yaw": 3,
-      "timing": 1
-    }
+    "max_vel": 5,
+    "gamma": 1e6,
+    "waypoints": [[50, 25, 0],
+                  [25, 50, 1],
+                  [0, 25, 2],
+                  [25, 0, 3],
+                  [50, 25, 4]]
   }
 }
