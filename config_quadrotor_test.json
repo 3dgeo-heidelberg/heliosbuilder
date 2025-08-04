@@ -8,7 +8,7 @@
   "trajectory_settings": {
     "ctrlType": "xyz_pos",
     "trajSelectionType": {
-      "position": 5,
+      "position": 3,
       "yaw": 3,
       "timing": 1
     }

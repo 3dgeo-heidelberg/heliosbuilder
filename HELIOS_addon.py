@@ -48,6 +48,7 @@ class ImportSceneOperator(bpy.types.Operator, ImportHelper):
 
     def execute(self, context):
         helios_root = context.scene.helios_root
+
         if not helios_root:
             self.report({'ERROR'}, "Select a HELIOS++ root folder first...")
             return {'CANCELLED'}
@@ -120,15 +121,56 @@ class ImportSceneOperator(bpy.types.Operator, ImportHelper):
 class ImportTrajectoryOperator(bpy.types.Operator, ImportHelper):
     bl_idname = "import_anim.trajectory"
     bl_label = "Import trajectory"
+    bl_options = {'REGISTER', 'UNDO'}
 
     filename_ext = ".trj"
     filter_glob: StringProperty(default="*.trj;*.txt;*.csv", options={'HIDDEN'})
 
+    def draw(self, context):
+        layout = self.layout
+        layout.prop(self, "trajectory_type", expand=True)
+
+
     def execute(self, context):
-        obj = context.active_object
-        if not obj:
-            self.report({'ERROR'}, "Select an object to animate")
+        trajectory_type = context.scene.helios_trajectory_type
+        
+        helios_root = context.scene.helios_root
+        if not helios_root:
+            self.report({'ERROR'}, "Select a HELIOS++ root folder first...")
             return {'CANCELLED'}
+        
+        platforms_folder = os.path.join(helios_root, "python/pyhelios/data/platforms/")
+
+        # Get the file path of the choosen platform
+        match trajectory_type:
+            case 'VEHICLE':
+                platform_path = os.path.join(platforms_folder, "vehicle.obj")
+            case 'DRONE':
+                platform_path = os.path.join(platforms_folder, "quadcopter.obj")
+            case 'AIRPLANE':
+                platform_path = os.path.join(platforms_folder, "airplane.obj")
+
+        # Deselect all objects before import
+        bpy.ops.object.select_all(action='DESELECT')
+
+        # If object already imported, delete it
+        for obj in bpy.context.collection.objects:
+            if obj.name in os.path.basename(platform_path):
+                obj.select_set(True)
+                bpy.ops.object.delete()
+                break
+
+        # Import the platform
+        if int(bpy.app.version_string[0]) > 3:
+            obj = bpy.ops.wm.obj_import(filepath=platform_path)
+        else:
+            obj = bpy.ops.import_scene.obj(filepath=platform_path)
+
+        imported_objs = [obj for obj in context.selected_objects]
+        if not imported_objs:
+            self.report({'ERROR'}, "No object imported.")
+            return {'CANCELLED'}
+        obj = imported_objs[0]
 
         try:
             obj.rotation_mode = 'XYZ'
@@ -181,9 +223,9 @@ class HELIOSPanel(bpy.types.Panel):
         layout.operator(ImportSceneOperator.bl_idname, text="Import Scene")
         layout.separator()
         layout.label(text="Trajectory Import")
+        layout.prop(context.scene, "helios_trajectory_type", expand=True)
         layout.operator(ImportTrajectoryOperator.bl_idname, text="Import Trajectory")
 
-    
 
 def register():
     bpy.types.Scene.helios_root = StringProperty(
@@ -193,12 +235,25 @@ def register():
         default=""
     )
     bpy.utils.register_class(ImportHeliosRootFolder)
-    bpy.utils.register_class(ImportTrajectoryOperator)
     bpy.utils.register_class(ImportSceneOperator)
+
+    bpy.types.Scene.helios_trajectory_type = bpy.props.EnumProperty(
+        name="Trajectory Type",
+        description="Type of trajectory to import",
+        items=[
+            ('VEHICLE', "Vehicle", "Trajectory is for a vehicle"),
+            ('DRONE', "Drone", "Trajectory is for a drone"),
+            ('AIRPLANE', "Airplane", "Trajectory is for an airplane"),
+        ],
+        default='VEHICLE'
+    )
+
+    bpy.utils.register_class(ImportTrajectoryOperator)
     bpy.utils.register_class(HELIOSPanel)
 
 def unregister():
     del bpy.types.Scene.helios_root
+    del bpy.types.Scene.helios_trajectory_type
     bpy.utils.unregister_class(ImportHeliosRootFolder)
     bpy.utils.unregister_class(ImportTrajectoryOperator)
     bpy.utils.unregister_class(ImportSceneOperator)
