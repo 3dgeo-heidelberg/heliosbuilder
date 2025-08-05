@@ -1,0 +1,3 @@
+[submodule "src/platform/QuadrotorSimulation"]
+	path = src/platform/QuadrotorSimulation
+	url = https://github.com/wialb/QuadrotorSimulation.git
