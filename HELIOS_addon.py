@@ -138,7 +138,7 @@ class ImportTrajectoryOperator(bpy.types.Operator, ImportHelper):
     Import a HELIOS++ trajectory file and animate a platform.
 
     This operator loads a trajectory file (.trj), imports the
-    corresponding platform model (vehicle, drone, or airplane), and creates
+    corresponding platform model (car, drone, or airplane), and creates
     keyframed animation for its position and orientation in Blender.
     """
     bl_idname = "import_anim.trajectory"
@@ -165,8 +165,8 @@ class ImportTrajectoryOperator(bpy.types.Operator, ImportHelper):
 
         # Get the file path of the choosen platform
         match trajectory_type:
-            case 'VEHICLE':
-                platform_path = os.path.join(platforms_folder, "vehicle.obj")
+            case 'CAR':
+                platform_path = os.path.join(platforms_folder, "car.obj")
             case 'DRONE':
                 platform_path = os.path.join(platforms_folder, "quadcopter.obj")
             case 'AIRPLANE':
@@ -221,6 +221,9 @@ class ImportTrajectoryOperator(bpy.types.Operator, ImportHelper):
                     for kf in fcurve.keyframe_points:
                         kf.interpolation = 'LINEAR'
 
+            # Set final Blender playback frame to the last animation frame
+            context.scene.frame_end = frame
+
             self.report({'INFO'}, "Trajectory imported and animation created.")
             return {'FINISHED'}
 
@@ -270,11 +273,11 @@ def register():
         name="Trajectory Type",
         description="Type of platform to import with the trajectory",
         items=[
-            ('VEHICLE', "Vehicle", "Trajectory is for a vehicle"),
+            ('CAR', "Car", "Trajectory is for a car"),
             ('DRONE', "Drone", "Trajectory is for a drone"),
             ('AIRPLANE', "Airplane", "Trajectory is for an airplane"),
         ],
-        default='VEHICLE'
+        default='CAR'
     )
 
     bpy.utils.register_class(ImportTrajectoryOperator)
