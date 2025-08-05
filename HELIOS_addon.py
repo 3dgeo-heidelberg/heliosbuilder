@@ -1,5 +1,5 @@
 bl_info = {
-    "name": "Trajectory Importer",
+    "name": "HELIOS++ Add-On",
     "author": "William Albert",
     "version": (0, 1),
     "blender": (4, 4, 0),
@@ -21,6 +21,14 @@ from mathutils import Euler
 
 
 class ImportHeliosRootFolder(bpy.types.Operator, ImportHelper):
+    """
+    Select the root folder for HELIOS++ data.
+
+    This operator allows you to choose the root directory containing
+    HELIOS++ data files. The selected folder will be stored in the
+    Blender scene and used as the base path for other import operations.
+    """
+
     bl_idname = "import_scene.heliosroot"
     bl_label = "Select folder"
 
@@ -40,6 +48,13 @@ class ImportHeliosRootFolder(bpy.types.Operator, ImportHelper):
 
 
 class ImportSceneOperator(bpy.types.Operator, ImportHelper):
+    """
+    Import a HELIOS++ scene from an XML file.
+
+    This operator loads a HELIOS++ scene description XML file,
+    imports referenced OBJ models, and applies scale, translation,
+    and rotation as specified in the XML.
+    """
     bl_idname = "import_scene.heliosxml"
     bl_label = "Import scene"
 
@@ -119,12 +134,19 @@ class ImportSceneOperator(bpy.types.Operator, ImportHelper):
         
 
 class ImportTrajectoryOperator(bpy.types.Operator, ImportHelper):
+    """
+    Import a HELIOS++ trajectory file and animate a platform.
+
+    This operator loads a trajectory file (.trj), imports the
+    corresponding platform model (vehicle, drone, or airplane), and creates
+    keyframed animation for its position and orientation in Blender.
+    """
     bl_idname = "import_anim.trajectory"
     bl_label = "Import trajectory"
     bl_options = {'REGISTER', 'UNDO'}
 
     filename_ext = ".trj"
-    filter_glob: StringProperty(default="*.trj;*.txt;*.csv", options={'HIDDEN'})
+    filter_glob: StringProperty(default="*.trj", options={'HIDDEN'})
 
     def draw(self, context):
         layout = self.layout
@@ -208,6 +230,13 @@ class ImportTrajectoryOperator(bpy.types.Operator, ImportHelper):
 
 
 class HELIOSPanel(bpy.types.Panel):
+    """
+    HELIOS++ Add-On UI Panel.
+
+    This panel provides the user interface in the 3D Viewport Sidebar for
+    selecting the HELIOS++ root folder, importing scenes, and importing
+    and animating trajectories.
+    """
     bl_label = "HELIOS++"
     bl_idname = "VIEW3D_PT_HELIOS"
     bl_space_type = 'VIEW_3D'
@@ -239,7 +268,7 @@ def register():
 
     bpy.types.Scene.helios_trajectory_type = bpy.props.EnumProperty(
         name="Trajectory Type",
-        description="Type of trajectory to import",
+        description="Type of platform to import with the trajectory",
         items=[
             ('VEHICLE', "Vehicle", "Trajectory is for a vehicle"),
             ('DRONE', "Drone", "Trajectory is for a drone"),
