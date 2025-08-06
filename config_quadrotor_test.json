@@ -1,5 +1,5 @@
 {
-  "simulation": {
+  "trajectory": {
     "max_vel": 5,
     "gamma": 1e6,
     "waypoints": [[50, 25, 0],
