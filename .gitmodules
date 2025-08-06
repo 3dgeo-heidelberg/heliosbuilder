@@ -1,8 +1,8 @@
 [submodule "src/platform/QuadrotorSimulation"]
-	path=src/platform/QuadrotorSimulation
-	url=https://github.com/wialb/QuadrotorSimulation.git
+	path = src/platform/QuadrotorSimulation
+	url = https://github.com/wialb/QuadrotorSimulation.git
 	branch=main
 [submodule "src/platform/rsplan"]
-	path=src/platform/rsplan
-	url=https://github.com/wialb/rsplan.git
+	path = src/platform/rsplan
+	url = https://github.com/wialb/rsplan.git
 	branch=main
