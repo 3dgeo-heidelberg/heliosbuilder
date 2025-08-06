@@ -1,15 +1,7 @@
 import numpy as np
-import pandas as pd
-from scipy.interpolate import CubicSpline
 from scipy.spatial.transform import Rotation as R
 import matplotlib.pyplot as plt
 
-
-def compute_yaw(dx, dy):
-    return np.degrees(np.arctan2(dx, dy))# % 360  # yaw: 0° = North, 90° = West
-
-def compute_pitch(dz, dist):
-    return np.degrees(np.arctan2(dz, dist))
 
 def interpolate_two_pts(p1, p2, step_dist):
     length = np.linalg.norm(p1 - p2)
@@ -98,8 +90,8 @@ def generate_trajectory(config):
         p0, p1 = total_path[i-1], total_path[i]
         dx, dy, dz = p1 - p0
         dist = np.linalg.norm([dx, dy])
-        yaw = compute_yaw(dx, dy)
-        pitch = compute_pitch(dz, dist)
+        yaw = np.degrees(np.arctan2(dx, dy))
+        pitch = np.degrees(np.arctan2(dz, dist))
         roll = 10 * np.sin(np.radians(yaw))
         data.append([i/fps, roll, pitch, yaw, *p1])
     
