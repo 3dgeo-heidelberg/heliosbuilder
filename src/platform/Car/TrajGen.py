@@ -29,7 +29,11 @@ def get_height(scene, x, y, default_z = 0):
         return default_z  # no hit
     
 
-def generate_trajectory(waypoints, mesh_path=None):
+def generate_trajectory(config):
+    fps = 24 # frame per second
+    cfg_trajectory = config["trajectory"]
+    waypoints = np.array(cfg_trajectory["waypoints"])
+    mesh_path = cfg_trajectory["mesh_path"]
     scene = o3d.t.geometry.RaycastingScene()
     if mesh_path is not None:
         mesh = o3d.io.read_triangle_mesh(mesh_path)
@@ -53,6 +57,6 @@ def generate_trajectory(waypoints, mesh_path=None):
         for wp in plan.waypoints():
             z = get_height(scene, wp.x, wp.y, z)
             trajectory.append([curr_time, 0, 0, np.rad2deg(wp.yaw-np.pi/2), wp.x, wp.y, z])
-            curr_time += 1/24 # 24 frame per second
+            curr_time += 1/fps
 
     return np.array(trajectory)
