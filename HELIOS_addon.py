@@ -240,7 +240,6 @@ class ImportTrajectoryOperator(bpy.types.Operator, ImportHelper):
             return {'CANCELLED'}
         
 
-
 class CreateTrajectoryOperator(bpy.types.Operator):
     """
     Select a Bezier curve to use as a trajectory.
@@ -248,6 +247,14 @@ class CreateTrajectoryOperator(bpy.types.Operator):
     bl_idname = "object.create_trajectory"
     bl_label = "Create trajectory from Bezier curve"
     bl_options = {'REGISTER', 'UNDO'}
+
+    action: bpy.props.EnumProperty(
+        name="Action",
+        items=[
+            ('FUNC_CREATE', "Create", "Run Create Function"),
+            ('FUNC_SAVE', "Save", "Run Save Function"),
+        ]
+    )
 
     def execute(self, context):
         trajectory_type = context.scene.helios_trajectory_type
@@ -299,10 +306,10 @@ class CreateTrajectoryOperator(bpy.types.Operator):
                 Tmax = traj.TS[-1]
                 des_state = traj.get_des_state
                 
-                sim = QuadSim(controller(), des_state, Tmax)
+                created_sim = QuadSim(controller(), des_state, Tmax)
 
                 # Compute optimized simulation
-                sim.run()
+                created_sim.run()
                 
             case 'AIRPLANE':
                 platform_path = os.path.join(platforms_folder, "airplane.obj")
@@ -329,78 +336,53 @@ class CreateTrajectoryOperator(bpy.types.Operator):
             return {'CANCELLED'}
         obj = imported_objs[0]
 
+        obj.rotation_mode = 'XYZ'
+        for row_i in range(created_sim.states.shape[0]):
+            time  = created_sim.states[row_i,0]                 # time (s)
+            roll  = math.radians(created_sim.states[row_i,1])   # roll (deg to rad)
+            pitch = math.radians(created_sim.states[row_i,2])   # pitch (deg to rad)
+            yaw   = math.radians(created_sim.states[row_i,3])   # yaw (deg to rad)
+            x     = created_sim.states[row_i,4]                 # x
+            y     = created_sim.states[row_i,5]                 # y
+            z     = created_sim.states[row_i,6]                 # z
 
-        trajectory_file = os.path.join(helios_root,"UAV_trajectory_test.trj")
-        write_trajectory(trajectory_file,
-                         sim.states[:,0], # time (s)
-                         sim.states[:,1], # roll (deg)
-                         sim.states[:,2], # pitch (deg)
-                         sim.states[:,3], # yaw (deg)
-                         sim.states[:,4], # x
-                         sim.states[:,5], # y
-                         sim.states[:,6]) # z
+            frame = int(time * 24)  # 24 FPS
+            obj.location = (x, y, z)
+            obj.rotation_euler = Euler((roll, pitch, yaw), 'XYZ')
 
-        try:
-            obj.rotation_mode = 'XYZ'
-            with open(trajectory_file, 'r') as file:
-                reader = csv.reader(file)
-                for row in reader:
-                    if row and not row[0].startswith("#"):
-                        time = float(row[0])
-                        roll = math.radians(float(row[1]))
-                        pitch = math.radians(float(row[2]))
-                        yaw = math.radians(float(row[3]))
-                        x = float(row[4])
-                        y = float(row[5])
-                        z = float(row[6])
+            obj.keyframe_insert(data_path="location", frame=frame)
+            obj.keyframe_insert(data_path="rotation_euler", frame=frame)
 
-                        frame = int(time * 24)  # 24 FPS
-                        obj.location = (x, y, z)
-                        obj.rotation_euler = Euler((roll, pitch, yaw), 'XYZ')
+        # Set all keyframe interpolation to linear
+        if obj.animation_data:
+            for fcurve in obj.animation_data.action.fcurves:
+                for kf in fcurve.keyframe_points:
+                    kf.interpolation = 'LINEAR'
 
-                        obj.keyframe_insert(data_path="location", frame=frame)
-                        obj.keyframe_insert(data_path="rotation_euler", frame=frame)
+        # Set final Blender playback frame to the last animation frame
+        context.scene.frame_end = frame
+        
+        if context.scene.checkbox_save:
+            # try:
+            helios_root = context.scene.helios_root
 
-            # Set all keyframe interpolation to linear
-            if obj.animation_data:
-                for fcurve in obj.animation_data.action.fcurves:
-                    for kf in fcurve.keyframe_points:
-                        kf.interpolation = 'LINEAR'
-
-            # Set final Blender playback frame to the last animation frame
-            context.scene.frame_end = frame
-
-            self.report({'INFO'}, "Trajectory imported and animation created.")
+            trajectory_file = os.path.join(helios_root,"UAV_trajectory_test.trj")
+            write_trajectory(trajectory_file,
+                            created_sim.states[:,0], # time (s)
+                            created_sim.states[:,1], # roll (s)
+                            created_sim.states[:,2], # pitch (s)
+                            created_sim.states[:,3], # yaw (s)
+                            created_sim.states[:,4], # x
+                            created_sim.states[:,5], # y
+                            created_sim.states[:,6]) # z
+            self.report({'INFO'}, f"Trajectory saved to {trajectory_file}")
             return {'FINISHED'}
 
-        except Exception as e:
-            self.report({'ERROR'}, str(e))
-            return {'CANCELLED'}
-        
-        ###############
+        else:
+            self.report({'INFO'}, "Trajectory created.")
+            return {'FINISHED'}
 
-        # # Add a Follow Path constraint
-        # follow_path = empty.constraints.new('FOLLOW_PATH')
-        # follow_path.target = obj_traj
-        # follow_path.use_fixed_location = True
-        # follow_path.offset_factor = 0.0
 
-        # # Animate the offset factor over the length of the curve
-        # num_frames = 250  # Total frames for the animation
-        # follow_path.keyframe_insert(data_path="offset_factor", frame=1)
-        # follow_path.offset_factor = 1.0
-        # follow_path.keyframe_insert(data_path="offset_factor", frame=num_frames)
-
-        # # Set interpolation to linear
-        # if empty.animation_data:
-        #     for fcurve in empty.animation_data.action.fcurves:
-        #         for kf in fcurve.keyframe_points:
-        #             kf.interpolation = 'LINEAR'
-
-        # context.scene.frame_end = num_frames
-
-        # self.report({'INFO'}, "Trajectory created from Bezier curve.")
-        # return {'FINISHED'}
 
 
 class HELIOSPanel(bpy.types.Panel):
@@ -422,21 +404,27 @@ class HELIOSPanel(bpy.types.Panel):
         layout.label(text="HELIOS++ root folder")
         layout.operator(ImportHeliosRootFolder.bl_idname, text="Select folder")
         layout.separator()
-        layout.label(text="Scene Import")
+        layout.label(text="Scene import")
         layout.operator(ImportSceneOperator.bl_idname, text="From XML")
         layout.separator()
-        layout.label(text="Trajectory Import")
+        layout.label(text="Trajectory")
         layout.prop(context.scene, "helios_trajectory_type", expand=True)
 
         # ONLY SHOW THESE IF DRONE IS SELECTED
         if context.scene.helios_trajectory_type == 'DRONE':
             box = layout.box()
-            box.label(text="Drone Parameters")
+            box.label(text="Drone parameters")
             box.prop(context.scene, "helios_drone_max_velocity")
             box.prop(context.scene, "helios_drone_gamma")
 
-        layout.operator(ImportTrajectoryOperator.bl_idname, text="Import Trajectory")
-        layout.operator(CreateTrajectoryOperator.bl_idname, text="Create Trajectory")
+        layout.operator(ImportTrajectoryOperator.bl_idname, text="Import trajectory")
+        row = layout.row()
+        split = row.split(factor=0.75)
+        split.operator(CreateTrajectoryOperator.bl_idname, text="Create from Bezier Curve")
+        split.prop(context.scene, "checkbox_save", text="Save")
+
+        # row.operator(CreateTrajectoryOperator.bl_idname, text="Create from Bezier Curve")
+        # row.prop(context.scene, "checkbox_save", text="Save")
 
 
 def register():
@@ -450,7 +438,7 @@ def register():
     bpy.utils.register_class(ImportSceneOperator)
 
     bpy.types.Scene.helios_trajectory_type = bpy.props.EnumProperty(
-        name="Trajectory Type",
+        name="Trajectory type",
         description="Type of platform to import with the trajectory",
         items=[
             ('CAR', "Car", "Trajectory is for a car"),
@@ -462,7 +450,7 @@ def register():
 
     # ONLY FOR DRONE
     bpy.types.Scene.helios_drone_max_velocity = bpy.props.FloatProperty(
-        name="Max Velocity",
+        name="Max velocity",
         description="Maximum drone velocity (m/s)",
         default=6,
         min=0.0
@@ -476,11 +464,16 @@ def register():
 
     bpy.utils.register_class(ImportTrajectoryOperator)
     bpy.utils.register_class(CreateTrajectoryOperator)
+    bpy.types.Scene.checkbox_save = bpy.props.BoolProperty(
+        name="Checkbox",
+        default=False
+    )
     bpy.utils.register_class(HELIOSPanel)
 
 def unregister():
     del bpy.types.Scene.helios_root
     del bpy.types.Scene.helios_trajectory_type
+    del bpy.types.Scene.checkbox_save
     bpy.utils.unregister_class(ImportHeliosRootFolder)
     bpy.utils.unregister_class(ImportTrajectoryOperator)
     bpy.utils.unregister_class(CreateTrajectoryOperator)
