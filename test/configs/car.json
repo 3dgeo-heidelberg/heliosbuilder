@@ -1,4 +1,5 @@
 {
+  "fps": 24,  
   "trajectory": {
     "waypoints": [[  0,  0], [ 10,  0], [0,0],
                   [ 10,  0], [  0, 10], [0,0],
@@ -8,7 +9,16 @@
                   [ 10,  0], [  0,-10], [0,0],
                   [  0,-10], [-10,  0], [0,0],
                   [-10,  0], [  0, 10], [0,0],
-                  [  0, 10], [ 10,  0], [0,0]],
-    "mesh_path": "ground.obj"
+                  [  0, 10], [ 10,  0], [0,0]]
+  },
+  "scanner_settings": {
+    "pulse_frequency_hz": 100000,
+    "scan_frequency_hz": 50,
+    "scan_angle_deg": 30,
+    "head_rotation_deg": 0,
+    "trajectory_time_interval_s": 0.04
+  },
+  "scene_parts": {
+    "ground": "test/sceneparts/ground.obj"
   }
 }

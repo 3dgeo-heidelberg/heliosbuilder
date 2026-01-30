@@ -209,3 +209,8 @@ __marimo__/
 
 *blend
 *blend1
+
+# Point cloud files
+output/
+*.laz
+*.las
