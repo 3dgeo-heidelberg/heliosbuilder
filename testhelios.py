@@ -15,7 +15,7 @@ sys.path.append("src/platform")
 import rasterio as rio
 from scipy.interpolate import CubicSpline, make_interp_spline
 
-import utils
+from src import utils
 
 from src.platform.Car.TrajGen import generate_trajectory as car_gen_traj
 
