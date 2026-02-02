@@ -121,8 +121,8 @@ class ImportSceneOperator(bpy.types.Operator, ImportHelper):
         except Exception as e:
             self.report({'ERROR'}, str(e))
             return {'CANCELLED'}
-        
-class ImportTrajectoryOperator(bpy.types.Operator, ImportHelper):
+            
+class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
     """
     Import a HELIOS++ trajectory file and animate a platform.
 
@@ -138,13 +138,13 @@ class ImportTrajectoryOperator(bpy.types.Operator, ImportHelper):
     filter_glob: StringProperty(default="*.trj", options={'HIDDEN'})
 
     def invoke(self, context, event):
-        if context.scene.helios_trajectory_type == 'TRIPOD':
+        if context.scene.helios_platform_type == 'TRIPOD':
             return self.execute(context)
         context.window_manager.fileselect_add(self)
         return {'RUNNING_MODAL'}
 
     def execute(self, context):
-        trajectory_type = context.scene.helios_trajectory_type
+        platform_type = context.scene.helios_platform_type
         
         helios_root = context.scene.helios_root
         if not helios_root:
@@ -153,8 +153,9 @@ class ImportTrajectoryOperator(bpy.types.Operator, ImportHelper):
         
         platforms_folder = os.path.join(helios_root, "platforms_obj/")
 
+        # TODO Change this part with the actual names
         # Get the file path of the choosen platform
-        match trajectory_type:
+        match platform_type:
             case 'TRIPOD':
                 platform_path = os.path.join(platforms_folder, "platform_tripod.obj")
             case 'CAR':
@@ -186,13 +187,14 @@ class ImportTrajectoryOperator(bpy.types.Operator, ImportHelper):
             return {'CANCELLED'}
         obj = imported_objs[0]
 
-        if trajectory_type == 'TRIPOD':
+        if platform_type == 'TRIPOD':
             # For tripod, set position directly from user input
             x = context.scene.tripod_x
             y = context.scene.tripod_y
             z = context.scene.tripod_z
             obj.location = (x, y, z)
-            self.report({'INFO'}, f"Tripod positioned at ({x}, {y}, {z}).")
+            self.report({'INFO'}, f"Tripod positioned at ({x:.2f}, {y:.2f}, {z:.2f}).")
+            ScannerSettingsToPlatformOperator.execute(self, context)
             return {'FINISHED'}
 
         try:
@@ -232,6 +234,88 @@ class ImportTrajectoryOperator(bpy.types.Operator, ImportHelper):
             self.report({'ERROR'}, str(e))
             return {'CANCELLED'}
 
+class ConfirmPlatformPosOperator(bpy.types.Operator):
+    """
+    Confirm and set the position of a tripod platform in the scene.
+    This operator updates the tripod position properties in the scene
+    based on the currently selected object's location.
+    """
+
+    bl_idname = "wm.confirm_platform_position"
+    bl_label = "Confirm Tripod Position"
+
+    def execute(self, context):
+        platform_type = context.scene.helios_platform_type
+        
+        if platform_type != 'TRIPOD':
+            self.report({'ERROR'}, "Platform type is not TRIPOD.")
+            return {'CANCELLED'}
+        
+        # Get the selected platform object
+        selected_obj = context.view_layer.objects.active
+        if selected_obj is None:
+            self.report({'ERROR'}, "Select a tripod platform first.")
+            return {'CANCELLED'}
+        
+        if "Platform_Tripod" not in selected_obj.name:
+            self.report({'ERROR'}, "The selected platform is not a tripod.")
+            return {'CANCELLED'}
+        
+        # Update position
+        context.scene.tripod_x = selected_obj.location.x
+        context.scene.tripod_y = selected_obj.location.y
+        context.scene.tripod_z = selected_obj.location.z
+        
+        self.report({'INFO'}, f"Tripod position confirmed to ({context.scene.tripod_x:.2f}, {context.scene.tripod_y:.2f}, {context.scene.tripod_z:.2f}).")
+        return {'FINISHED'}
+
+class ScannerSettingsToPlatformOperator(bpy.types.Operator):
+    """
+    Transfer scanner settings to the selected platform object.
+
+    This operator updates the platform object's custom properties
+    based on the current scanner settings in the Blender scene.
+    """
+
+    bl_idname = "wm.scanner_settings_to_platform"
+    bl_label = "Transfer Scanner Settings to Platform"
+
+    def execute(self, context):
+        scene = context.scene
+        # Get the selected platform object
+        platform_obj = context.view_layer.objects.active
+        print(platform_obj)
+        
+        if not platform_obj or "Platform_" not in platform_obj.name:
+            def draw_error(self, context):
+                self.layout.label(text="No platform currently selected.")
+            # Trigger the popup
+            context.window_manager.popup_menu(draw_error, title="HELIOS++ Extension Suite", icon='ERROR')
+            return
+            # self.report({'ERROR'}, f"No platform currently selected.")
+            # return {'CANCELLED'}
+        
+        try:
+            # Update custom properties
+            platform_obj["head_rotation"] = scene.head_rotation
+            platform_obj["rotation_start_angle"] = scene.rotation_start_angle
+            platform_obj["rotation_stop_angle"] = scene.rotation_stop_angle
+            platform_obj["pulse_frequency"] = scene.pulse_freq
+            platform_obj["scan_angle"] = scene.scan_angle
+            platform_obj["min_vertical_angle"] = scene.min_vertical_angle
+            platform_obj["max_vertical_angle"] = scene.max_vertical_angle
+            platform_obj["scan_frequency"] = scene.scan_freq
+            platform_obj["vertical_resolution"] = scene.vertical_res
+            platform_obj["horizontal_resolution"] = scene.horizontal_res
+
+            platform_obj["scanner"] = dict_scanners[scene.scanner_dropdown.lower()]
+            helios_platform_type = platform_obj.name.replace("Platform_", "").split('.')[0]
+            platform_obj["helios_platform_type"] = dict_platforms[helios_platform_type.lower()]
+            
+            self.report({'INFO'}, f"Scanner settings transferred to '{platform_obj.name}'.")
+        except Exception as e:
+            pass#self.report({'ERROR'}, str(e))
+
 class CreateHeliosScriptOperator(bpy.types.Operator):
     """
     Create a HELIOS++ Python script based on current settings.
@@ -256,20 +340,12 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
         if not helios_root:
             self.report({'ERROR'}, "Select a HELIOS++ root folder first...")
             return {'CANCELLED'}
-        
 
-
-        # Select all objects in the scene except cameras, lights, and the HELIOS platform
-        for obj in context.scene.objects:
-            if obj.type in {'CAMERA', 'LIGHT', 'SUN'}:
-                obj.select_set(False)
-                continue
-            # TODO: Must make be instead ["platform_tripod", "platform_car", "platform_quadcopter", "platform_aircraft"]
-            patterns = ["Tripod", "Car", "Quadcopter", "Aircraft"]
-            if any(p in obj.name for p in patterns):
-                obj.select_set(False)
-                continue
-            obj.select_set(True)
+        # Check if user selected objects
+        selected_objs = context.view_layer.objects.active
+        if not selected_objs:
+            self.report({'ERROR'}, "First select the objects of the scene to export...")
+            return {'CANCELLED'}
         
         # Export objects as a single OBJ
         folder = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -288,7 +364,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
 
         # Translate scene.scanner_dropdown.lower() to the scanners module format
         scanner_to_import = dict_scanners[scene.scanner_dropdown.lower()]
-        platform_to_import = dict_platforms[scene.helios_trajectory_type.lower()]
+        platform_to_import = dict_platforms[scene.helios_platform_type.lower()]
         
         try:
             with open(script_path, 'w') as script_file:

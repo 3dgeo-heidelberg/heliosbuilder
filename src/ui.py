@@ -14,6 +14,7 @@ class HELIOSPanel(bpy.types.Panel):
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
     bl_category = "HELIOS++"
+
     bpy.types.Scene.tripod_x = bpy.props.FloatProperty(name="Tripod X", default=0.0)
     bpy.types.Scene.tripod_y = bpy.props.FloatProperty(name="Tripod Y", default=0.0)
     bpy.types.Scene.tripod_z = bpy.props.FloatProperty(name="Tripod Z", default=0.0)
@@ -56,18 +57,21 @@ class HELIOS_Platform_SubPanel(bpy.types.Panel):
         
         split = layout.split(factor=0.35)
         split.label(text="Platform type:")
-        split.prop(scene, "helios_trajectory_type", text="")
+        split.prop(scene, "helios_platform_type", text="")
 
-        if scene.helios_trajectory_type == "TRIPOD":
+        if scene.helios_platform_type == "TRIPOD":
             # add x,y,z entry fields for tripod position
             row = layout.row(align=True)
             row.prop(scene, "tripod_x", text="X")
             row.prop(scene, "tripod_y", text="Y")
             row.prop(scene, "tripod_z", text="Z")
+
             # Just a button to execute the tripod positioning without file import
-            layout.operator(ImportTrajectoryOperator.bl_idname, text="Set tripod position")
+            split = layout.split()
+            split.operator(ConfirmPlatformPosOperator.bl_idname, text="Confirm position")
+            split.operator(ImportPlatformOperator.bl_idname, text="Add tripod")
         else:
-            layout.operator(ImportTrajectoryOperator.bl_idname, text="Import trajectory")
+            layout.operator(ImportPlatformOperator.bl_idname, text="Import trajectory")
 
 class HELIOS_Scanner_SubPanel(bpy.types.Panel):
     bl_label = "Scanner Configuration"  # This text appears next to the arrow

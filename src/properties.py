@@ -18,6 +18,7 @@ dict_scanners = {
     "livox-mid-100b": "livox_mid100b",
     "livox-mid-100c": "livox_mid100c",
     "riegl_vz400":"riegl_vz_400",
+    "riegl_vz600i":"riegl_vz_600i",
     "riegl_vz1000":"riegl_vz_1000",
     "riegl_vq450":"riegl_vq_450",
     "livox_mid70_tls":"livox_mid70_tls",

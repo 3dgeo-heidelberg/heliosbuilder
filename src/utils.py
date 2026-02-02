@@ -46,7 +46,7 @@ def get_platform_items(self, context):
 def get_scanner_items(self, context):
     """Callback to dynamically populate the scanner dropdown."""
     root_path = context.scene.helios_root
-    traj_type = context.scene.helios_trajectory_type
+    traj_type = context.scene.helios_platform_type
     
     # Check if path exists
     if not root_path or not traj_type:
