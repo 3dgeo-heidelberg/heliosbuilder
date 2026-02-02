@@ -1,7 +1,7 @@
 # Blender 4.4.3
 # www.blender.org
 mtllib quadcopter.mtl
-o quadcopter
+o Platform_Quadcopter
 v 0.308695 0.342934 0.078769
 v 0.308695 0.342934 0.078769
 v 0.308696 0.263759 0.065507
