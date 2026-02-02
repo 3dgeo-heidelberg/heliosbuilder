@@ -33,7 +33,7 @@ def register():
         items=get_platform_items
     )
     
-    scene.scanner_dropdown = EnumProperty(
+    scene.scannerStgs_name = EnumProperty(
         name="Predefined Scanners",
         description="Select a predefined scanner from the XML",
         items=get_scanner_items
@@ -68,7 +68,6 @@ def register():
     register_class(ImportHeliosRootFolder)
     register_class(ImportSceneOperator)
     register_class(ImportPlatformOperator)
-    register_class(ConfirmPlatformPosOperator)
     register_class(ScannerSettingsToPlatformOperator)
     # Main panel registration
     register_class(HELIOSPanel)
@@ -78,30 +77,30 @@ def register():
     register_class(HELIOS_Scanner_SubPanel)
     register_class(HELIOS_Survey_SubPanel)
     register_class(CreateHeliosScriptOperator)
+    register_class(HELIOS_ExportScript_SubPanel)
 
-    scene.head_rotation = FloatProperty(name="Head Rotation", default=0.1, update=ScannerSettingsToPlatformOperator.execute)
-    scene.rotation_start_angle = FloatProperty(name="Rotation Start Angle", default=0)
-    scene.rotation_stop_angle = FloatProperty(name="Rotation Stop Angle", default=0)
-    scene.pulse_freq = FloatProperty(name="Pulse Frequency", default=300000)
-    scene.scan_angle = FloatProperty(name="Scan Angle", default=0.349066)
-    scene.min_vertical_angle = FloatProperty(name="Min Vertical Angle", default=-40, min=-90, max=90)
-    scene.max_vertical_angle = FloatProperty(name="Max Vertical Angle", default=60, min=-90, max=90)
-    scene.scan_freq = FloatProperty(name="Scan Frequency", default=200.0)
-    scene.beam_divergence_angle = FloatProperty(name="Beam Divergence Angle", default=0.003)
-    scene.trajectory_time_interval = FloatProperty(name="Trajectory Time Interval", default=0.01)
-    scene.vertical_res = FloatProperty(name="Vertical Resolution", default=0.0)
-    scene.horizontal_res = FloatProperty(name="Horizontal Resolution", default=0.0)
+    scene.scannerStgs_head_rotation = FloatProperty(name="Head Rotation", default=0.1, update=ScannerSettingsToPlatformOperator.execute)
+    scene.scannerStgs_rotation_start_angle = FloatProperty(name="Rotation Start Angle", default=0, update=ScannerSettingsToPlatformOperator.execute)
+    scene.scannerStgs_rotation_stop_angle = FloatProperty(name="Rotation Stop Angle", default=360, update=ScannerSettingsToPlatformOperator.execute)
+    scene.scannerStgs_pulse_freq = IntProperty(name="Pulse Frequency", default=300000, update=ScannerSettingsToPlatformOperator.execute)
+    scene.scannerStgs_scan_angle = FloatProperty(name="Scan Angle", default=90, update=ScannerSettingsToPlatformOperator.execute)
+    scene.scannerStgs_min_vertical_angle = FloatProperty(name="Min Vertical Angle", default=-40, min=-90, max=90, update=ScannerSettingsToPlatformOperator.execute)
+    scene.scannerStgs_max_vertical_angle = FloatProperty(name="Max Vertical Angle", default=60, min=-90, max=90, update=ScannerSettingsToPlatformOperator.execute)
+    scene.scannerStgs_scan_freq = FloatProperty(name="Scan Frequency", default=200.0, update=ScannerSettingsToPlatformOperator.execute)
+    scene.scannerStgs_beam_divergence_angle = FloatProperty(name="Beam Divergence Angle", default=0.003, update=ScannerSettingsToPlatformOperator.execute)
+    scene.scannerStgs_trajectory_time_interval = FloatProperty(name="Trajectory Time Interval", default=0.01, update=ScannerSettingsToPlatformOperator.execute)
+    scene.scannerStgs_vertical_res = FloatProperty(name="Vertical Resolution", default=0.0, update=ScannerSettingsToPlatformOperator.execute)
+    scene.scannerStgs_horizontal_res = FloatProperty(name="Horizontal Resolution", default=0.0, update=ScannerSettingsToPlatformOperator.execute)
 
 def unregister():
     del bpy.types.Scene.helios_root
     del bpy.types.Scene.helios_platform_type
-    del bpy.types.Scene.scanner_dropdown
+    del bpy.types.Scene.scannerStgs_name
     del bpy.types.Scene.verbosity_dropdown
     del bpy.types.Scene.format_dropdown
     unregister_class(ImportHeliosRootFolder)
     unregister_class(ImportSceneOperator)
     unregister_class(ImportPlatformOperator)
-    unregister_class(ConfirmPlatformPosOperator)
     unregister_class(ScannerSettingsToPlatformOperator)
     unregister_class(HELIOSPanel)
     unregister_class(HELIOS_Scene_SubPanel)
@@ -109,3 +108,4 @@ def unregister():
     unregister_class(HELIOS_Scanner_SubPanel)
     unregister_class(HELIOS_Survey_SubPanel)
     unregister_class(CreateHeliosScriptOperator)
+    unregister_class(HELIOS_ExportScript_SubPanel)

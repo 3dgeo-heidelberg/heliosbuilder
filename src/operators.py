@@ -7,6 +7,7 @@ from datetime import datetime
 from bpy.props import StringProperty
 from bpy_extras.io_utils import ImportHelper
 from mathutils import Euler
+import numpy as np
 
 from .properties import dict_scanners, dict_platforms
 
@@ -39,7 +40,7 @@ class ImportHeliosRootFolder(bpy.types.Operator, ImportHelper):
 
 class ImportSceneOperator(bpy.types.Operator, ImportHelper):
     """
-    Import a HELIOS++ scene from an XML file.
+    Import a HELIOS++ scene from an existing XML file.
 
     This operator loads a HELIOS++ scene description XML file,
     imports referenced OBJ models, and applies scale, translation,
@@ -176,6 +177,9 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
                 break
         
         # Import the platform
+        if context.scene.scannerStgs_name == "":
+            self.report({'ERROR'}, "No scanner specified...")
+            return {'CANCELLED'}
         if int(bpy.app.version_string[0]) > 3:
             obj = bpy.ops.wm.obj_import(filepath=platform_path, up_axis='Z')
         else:
@@ -189,12 +193,11 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
 
         if platform_type == 'TRIPOD':
             # For tripod, set position directly from user input
-            x = context.scene.tripod_x
-            y = context.scene.tripod_y
-            z = context.scene.tripod_z
-            obj.location = (x, y, z)
-            self.report({'INFO'}, f"Tripod positioned at ({x:.2f}, {y:.2f}, {z:.2f}).")
-            ScannerSettingsToPlatformOperator.execute(self, context)
+            obj.location.x = context.scene.tripod_x
+            obj.location.y = context.scene.tripod_y
+            obj.location.z = context.scene.tripod_z
+            self.report({'INFO'}, f"Tripod positioned at ({obj.location.x:.2f}, {obj.location.y:.2f}, {obj.location.z:.2f}).")
+            ScannerSettingsToPlatformOperator()
             return {'FINISHED'}
 
         try:
@@ -234,41 +237,6 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
             self.report({'ERROR'}, str(e))
             return {'CANCELLED'}
 
-class ConfirmPlatformPosOperator(bpy.types.Operator):
-    """
-    Confirm and set the position of a tripod platform in the scene.
-    This operator updates the tripod position properties in the scene
-    based on the currently selected object's location.
-    """
-
-    bl_idname = "wm.confirm_platform_position"
-    bl_label = "Confirm Tripod Position"
-
-    def execute(self, context):
-        platform_type = context.scene.helios_platform_type
-        
-        if platform_type != 'TRIPOD':
-            self.report({'ERROR'}, "Platform type is not TRIPOD.")
-            return {'CANCELLED'}
-        
-        # Get the selected platform object
-        selected_obj = context.view_layer.objects.active
-        if selected_obj is None:
-            self.report({'ERROR'}, "Select a tripod platform first.")
-            return {'CANCELLED'}
-        
-        if "Platform_Tripod" not in selected_obj.name:
-            self.report({'ERROR'}, "The selected platform is not a tripod.")
-            return {'CANCELLED'}
-        
-        # Update position
-        context.scene.tripod_x = selected_obj.location.x
-        context.scene.tripod_y = selected_obj.location.y
-        context.scene.tripod_z = selected_obj.location.z
-        
-        self.report({'INFO'}, f"Tripod position confirmed to ({context.scene.tripod_x:.2f}, {context.scene.tripod_y:.2f}, {context.scene.tripod_z:.2f}).")
-        return {'FINISHED'}
-
 class ScannerSettingsToPlatformOperator(bpy.types.Operator):
     """
     Transfer scanner settings to the selected platform object.
@@ -281,48 +249,52 @@ class ScannerSettingsToPlatformOperator(bpy.types.Operator):
     bl_label = "Transfer Scanner Settings to Platform"
 
     def execute(self, context):
-        scene = context.scene
-        # Get the selected platform object
-        platform_obj = context.view_layer.objects.active
-        print(platform_obj)
-        
-        if not platform_obj or "Platform_" not in platform_obj.name:
-            def draw_error(self, context):
-                self.layout.label(text="No platform currently selected.")
-            # Trigger the popup
-            context.window_manager.popup_menu(draw_error, title="HELIOS++ Extension Suite", icon='ERROR')
-            return
-            # self.report({'ERROR'}, f"No platform currently selected.")
-            # return {'CANCELLED'}
-        
-        try:
-            # Update custom properties
-            platform_obj["head_rotation"] = scene.head_rotation
-            platform_obj["rotation_start_angle"] = scene.rotation_start_angle
-            platform_obj["rotation_stop_angle"] = scene.rotation_stop_angle
-            platform_obj["pulse_frequency"] = scene.pulse_freq
-            platform_obj["scan_angle"] = scene.scan_angle
-            platform_obj["min_vertical_angle"] = scene.min_vertical_angle
-            platform_obj["max_vertical_angle"] = scene.max_vertical_angle
-            platform_obj["scan_frequency"] = scene.scan_freq
-            platform_obj["vertical_resolution"] = scene.vertical_res
-            platform_obj["horizontal_resolution"] = scene.horizontal_res
+        def show_message_box(message="", title="Attention", icon='INFO'):
+            def draw(self, context):
+                self.layout.label(text=message)
+            bpy.context.window_manager.popup_menu(draw, title=title, icon=icon)
 
-            platform_obj["scanner"] = dict_scanners[scene.scanner_dropdown.lower()]
-            helios_platform_type = platform_obj.name.replace("Platform_", "").split('.')[0]
-            platform_obj["helios_platform_type"] = dict_platforms[helios_platform_type.lower()]
-            
-            self.report({'INFO'}, f"Scanner settings transferred to '{platform_obj.name}'.")
+        scene = context.scene
+        # Get all the selected platforms object
+        selected_platform_objs = [obj for obj in context.selected_objects if obj.name.startswith("Platform_")]
+        if not selected_platform_objs:
+            show_message_box("Select a platform object to transfer the scanner settings to it.", title="Error", icon='ERROR')
+            return {'CANCELLED'}
+
+        try:
+            for platform_obj in selected_platform_objs:
+                # Update custom properties
+                platform_obj["scannerStgs_head_rotation"] = scene.scannerStgs_head_rotation
+                platform_obj["scannerStgs_rotation_start_angle"] = scene.scannerStgs_rotation_start_angle
+                platform_obj["scannerStgs_rotation_stop_angle"] = scene.scannerStgs_rotation_stop_angle
+                platform_obj["scannerStgs_pulse_freq"] = scene.scannerStgs_pulse_freq
+                platform_obj["scannerStgs_scan_angle"] = scene.scannerStgs_scan_angle
+                platform_obj["scannerStgs_min_vertical_angle"] = scene.scannerStgs_min_vertical_angle
+                platform_obj["scannerStgs_max_vertical_angle"] = scene.scannerStgs_max_vertical_angle
+                platform_obj["scannerStgs_scan_freq"] = scene.scannerStgs_scan_freq
+                platform_obj["scannerStgs_vertical_res"] = scene.scannerStgs_vertical_res
+                platform_obj["scannerStgs_horizontal_res"] = scene.scannerStgs_horizontal_res
+
+                platform_obj["scannerStgs_name"] = dict_scanners[scene.scannerStgs_name.lower()]
+                platform_obj["helios_platform_type"] = dict_platforms[scene.helios_platform_type.lower()]
+                # helios_platform_type = platform_obj.name.replace("Platform_", "").split('.')[0]
+                # platform_obj["helios_platform_type"] = dict_platforms[helios_platform_type.lower()]
+                
+            # show_message_box(f"Scanner settings transferred to the folling platforms: {join_selected_platform_objs}.", icon='CHECKMARK')
         except Exception as e:
-            pass#self.report({'ERROR'}, str(e))
+            show_message_box(str(e), icon='ERROR')
+
+
 
 class CreateHeliosScriptOperator(bpy.types.Operator):
     """
     Create a HELIOS++ Python script based on current settings.
 
-    This operator generates a Python script that configures and runs
-    a HELIOS++ survey using the settings specified in the Blender UI.
-    The script is saved to the HELIOS++ root folder.
+    First select all the objects needed in the scene. They will be 
+    automatically exported as a single OBJ file and linked to your
+    survey file. This operator generates a HELIOS++ survey using
+    the settings specified in the Blender UI. The script is saved
+    to the HELIOS++ root folder.
     """
 
     bl_idname = "wm.create_helios_script"
@@ -334,17 +306,20 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
         helios_root = context.scene.helios_root
 
         # Check if path exists
-        if not helios_root or not os.path.exists(helios_root):
-            return [('NONE', "Select Root First", "")]
-
         if not helios_root:
-            self.report({'ERROR'}, "Select a HELIOS++ root folder first...")
+            self.report({'ERROR'}, "No HELIOS++ root folder specified...")
             return {'CANCELLED'}
 
-        # Check if user selected objects
+        # Check if user selected objects for the scene
         selected_objs = context.view_layer.objects.active
         if not selected_objs:
-            self.report({'ERROR'}, "First select the objects of the scene to export...")
+            self.report({'ERROR'}, "No selected objects to export a scene...")
+            return {'CANCELLED'}
+        
+        # Check if there is a platform in the scene
+        platform_objects = [obj for obj in context.view_layer.objects if "Platform_" in obj.name]
+        if not platform_objects:
+            self.report({'ERROR'}, "No platform found in the scene...")
             return {'CANCELLED'}
         
         # Export objects as a single OBJ
@@ -353,18 +328,41 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
         os.makedirs(export_dir, exist_ok=True)
         scene_obj_path = os.path.join(f"{export_dir}/scene_exported.obj")
 
-        if int(bpy.app.version_string[0]) > 3:
-            bpy.ops.wm.obj_export(filepath=scene_obj_path, export_selected_objects=True, up_axis='Z')
-        else:
-            bpy.ops.export_scene.obj(filepath=scene_obj_path, use_selection=True, axis_up='Z')
-
-
+        # Create the HELIOS++ script
         now = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         script_path = os.path.join(helios_root, f"run_survey_{now}.py")
 
-        # Translate scene.scanner_dropdown.lower() to the scanners module format
-        scanner_to_import = dict_scanners[scene.scanner_dropdown.lower()]
-        platform_to_import = dict_platforms[scene.helios_platform_type.lower()]
+        # Change scanner and platform names to their respective module format
+        scanners_to_import = []#dict_scanners[scene.scanner_dropdown.lower()]
+        platforms_to_import = []#dict_platforms[scene.helios_platform_type.lower()]
+
+        # Check wether if all platforms have the same scanner settings
+        different_scannerStgs = False
+        platform_objects = [obj for obj in context.view_layer.objects if "Platform_" in obj.name]
+        for platform_object in platform_objects:
+            scanners_to_import.append(platform_object["scannerStgs_name"])
+            platforms_to_import.append(platform_object["helios_platform_type"])
+
+            if not all([
+                platform_objects[0]["scannerStgs_head_rotation"] == platform_object["scannerStgs_head_rotation"],
+                platform_objects[0]["scannerStgs_rotation_start_angle"] == platform_object["scannerStgs_rotation_start_angle"],
+                platform_objects[0]["scannerStgs_rotation_stop_angle"] == platform_object["scannerStgs_rotation_stop_angle"],
+                platform_objects[0]["scannerStgs_pulse_freq"] == platform_object["scannerStgs_pulse_freq"],
+                platform_objects[0]["scannerStgs_scan_angle"] == platform_object["scannerStgs_scan_angle"],
+                platform_objects[0]["scannerStgs_min_vertical_angle"] == platform_object["scannerStgs_min_vertical_angle"],
+                platform_objects[0]["scannerStgs_max_vertical_angle"] == platform_object["scannerStgs_max_vertical_angle"],
+                platform_objects[0]["scannerStgs_scan_freq"] == platform_object["scannerStgs_scan_freq"],
+                # platform_objects[0]["scannerStgs_beam_divergence_angle"] == platform_object["scannerStgs_beam_divergence_angle"],
+                # platform_objects[0]["scannerStgs_trajectory_time_interval"] == platform_object["scannerStgs_trajectory_time_interval"],
+                platform_objects[0]["scannerStgs_vertical_res"] == platform_object["scannerStgs_vertical_res"],
+                platform_objects[0]["scannerStgs_horizontal_res"] == platform_object["scannerStgs_horizontal_res"],
+            ]):
+                different_scannerStgs = True
+                self.report({'INFO'}, "Not all platforms have the same scanner settings. The script will use individual settings per platform.")
+        
+        # Get unique scanner and platform to import
+        platforms_to_import = list(set(platforms_to_import))
+        scanners_to_import = list(set(scanners_to_import))
         
         try:
             with open(script_path, 'w') as script_file:
@@ -383,24 +381,27 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 script_file.write("from helios.settings import OutputFormat, LogVerbosity\n\n")
 
                 script_file.write("# Add platform and scanner\n")
-                script_file.write("from helios.scanner import {}\n".format(scanner_to_import))
-                script_file.write("from helios.platforms import {}\n\n".format(platform_to_import))
+                if len(platforms_to_import) == 1:
+                    script_file.write("from helios.platforms import {}\n\n".format(platforms_to_import[0]))
+                    script_file.write("platform = {}()\n\n".format(platforms_to_import[0]))
+                else:
+                    self.report({'ERROR'}, "ABORT: Multiple different platform types not supported yet in the script.")
+                    return {'CANCELLED'}
+                    # join_platforms_to_import = ",\n    ".join(platforms_to_import)
+                    # script_file.write("from helios.platforms import (\n")
+                    # script_file.write("{}".format(join_platforms_to_import))
+                    # script_file.write(")\n\n")
 
-                script_file.write("scanner = {}()\n".format(scanner_to_import))
-                script_file.write("platform = {}()\n\n".format(platform_to_import))
-
-                script_file.write("scanner_settings = helios.ScannerSettings(\n")
-                script_file.write("    pulse_frequency={},\n".format(scene.pulse_freq))
-                script_file.write("    scan_frequency={},\n".format(scene.scan_freq))
-                script_file.write("    scan_angle={} * helios.units.deg,\n".format(scene.scan_angle))
-                if scene.min_vertical_angle != -1:
-                    script_file.write("    min_vertical_angle={} * helios.units.deg,\n".format(scene.min_vertical_angle))
-                if scene.max_vertical_angle != -1:
-                    script_file.write("    max_vertical_angle={} * helios.units.deg,\n".format(scene.max_vertical_angle))
-                script_file.write("    head_rotation={},    # °/s\n".format(scene.head_rotation))
-                script_file.write("    rotation_start_angle={} * helios.units.deg,\n".format(scene.rotation_start_angle))
-                script_file.write("    rotation_stop_angle={} * helios.units.deg\n".format(scene.rotation_stop_angle))
-                script_file.write(")\n\n")
+                if len(scanners_to_import) == 1:
+                    script_file.write("from helios.scanner import {}\n\n".format(scanners_to_import[0]))
+                    script_file.write("scanner = {}()\n".format(scanners_to_import[0]))
+                else:
+                    self.report({'ERROR'}, "ABORT: Multiple different scanner types not supported yet in the script.")
+                    return {'CANCELLED'}
+                    # join_scanners_to_import = ",\n    ".join(scanners_to_import)
+                    # script_file.write("from helios.scanner import (\n")
+                    # script_file.write("{}".format(join_scanners_to_import))
+                    # script_file.write(")\n\n")
 
                 script_file.write("# Import scene\n")
                 script_file.write("scene_obj = helios.ScenePart.from_obj('{}')\n".format(scene_obj_path))
@@ -410,18 +411,36 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 # script_file.write("    time_interval={} \n".format(context.scene.trajectory_time_interval))
                 # script_file.write(")\n\n")
 
+                # 
                 script_file.write("survey = helios.Survey(\n")
                 script_file.write("    scanner=scanner,\n")
                 script_file.write("    platform=platform,\n")
                 script_file.write("    scene=scene\n")
                 script_file.write(")\n\n")
 
-                script_file.write("survey.add_leg(\n")
-                script_file.write("    scanner_settings=scanner_settings,\n")
-                script_file.write("    x={},\n".format(scene.tripod_x))
-                script_file.write("    y={},\n".format(scene.tripod_y))
-                script_file.write("    z={}\n".format(scene.tripod_z))
-                script_file.write(")\n\n")
+                # For each object of type Platform_*, add a leg
+                for enum, platform_object in enumerate(platform_objects):
+                    if enum == 0 or different_scannerStgs:
+                        script_file.write("scanner_settings = helios.ScannerSettings(\n")
+                        script_file.write("    pulse_frequency={},\n".format(platform_object["scannerStgs_pulse_freq"]))
+                        script_file.write("    scan_frequency={},\n".format(platform_object["scannerStgs_scan_freq"]))
+                        script_file.write("    scan_angle={:.3f} * helios.units.deg,\n".format(platform_object["scannerStgs_scan_angle"]))
+                        if platform_object["scannerStgs_min_vertical_angle"] != -1:
+                            script_file.write("    min_vertical_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_min_vertical_angle"]))
+                        if platform_object["scannerStgs_max_vertical_angle"] != -1:
+                            script_file.write("    max_vertical_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_max_vertical_angle"]))
+                        script_file.write("    head_rotation={:.3f},    # °/s\n".format(platform_object["scannerStgs_head_rotation"]))
+                        script_file.write("    rotation_start_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_rotation_start_angle"]))
+                        script_file.write("    rotation_stop_angle={:.2f} * helios.units.deg\n".format(platform_object["scannerStgs_rotation_stop_angle"]))
+                        script_file.write(")\n\n")
+
+                    script_file.write("# Leg for platform '{}'\n".format(platform_object.name))
+                    script_file.write("survey.add_leg(\n")
+                    script_file.write("    scanner_settings=scanner_settings,\n")
+                    script_file.write("    x={},\n".format(platform_object.location.x))
+                    script_file.write("    y={},\n".format(platform_object.location.y))
+                    script_file.write("    z={}\n".format(platform_object.location.z))
+                    script_file.write(")\n\n")
 
                 script_file.write("survey.run(\n")
                 script_file.write("    verbosity=LogVerbosity.{},\n".format(scene.verbosity_dropdown))
@@ -429,6 +448,11 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 script_file.write(")\n\n")
 
             self.report({'INFO'}, f"HELIOS++ script created at: {script_path}")
+
+            if int(bpy.app.version_string[0]) > 3:
+                bpy.ops.wm.obj_export(filepath=scene_obj_path, export_selected_objects=True, up_axis='Z')
+            else:
+                bpy.ops.export_scene.obj(filepath=scene_obj_path, use_selection=True, axis_up='Z')
             return {'FINISHED'}
         except Exception as e:
             self.report({'ERROR'}, str(e))
