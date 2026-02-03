@@ -143,6 +143,13 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
         left_side.prop(scene, "scannerStgs_horizontal_res", text="H-Res")
         row_split.label(text="   °")
 
+        col.separator()
+        row = col.row(align=True)
+        row_split = row.split(factor=0.9, align=True)
+        left_side = row_split.row(align=True)
+        left_side.prop(scene, "scannerStgs_beam_divergence_angle", text="Beam Divergence")
+        row_split.label(text="rad")
+
 class HELIOS_Survey_SubPanel(bpy.types.Panel):
     bl_label = "Survey Configuration"  # This text appears next to the arrow
     bl_idname = "VIEW3D_PT_HELIOS_Survey"

@@ -352,7 +352,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 platform_objects[0]["scannerStgs_min_vertical_angle"] == platform_object["scannerStgs_min_vertical_angle"],
                 platform_objects[0]["scannerStgs_max_vertical_angle"] == platform_object["scannerStgs_max_vertical_angle"],
                 platform_objects[0]["scannerStgs_scan_freq"] == platform_object["scannerStgs_scan_freq"],
-                # platform_objects[0]["scannerStgs_beam_divergence_angle"] == platform_object["scannerStgs_beam_divergence_angle"],
+                platform_objects[0]["scannerStgs_beam_divergence_angle"] == platform_object["scannerStgs_beam_divergence_angle"],
                 # platform_objects[0]["scannerStgs_trajectory_time_interval"] == platform_object["scannerStgs_trajectory_time_interval"],
                 platform_objects[0]["scannerStgs_vertical_res"] == platform_object["scannerStgs_vertical_res"],
                 platform_objects[0]["scannerStgs_horizontal_res"] == platform_object["scannerStgs_horizontal_res"],
