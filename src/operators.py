@@ -159,11 +159,11 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
         match platform_type:
             case 'TRIPOD':
                 platform_path = os.path.join(platforms_folder, "platform_tripod.obj")
-            case 'CAR':
+            case _ if any(x in platform_type for x in ['CAR', 'VEHICLE', 'TRACTOR', 'SIMPLE']):
                 platform_path = os.path.join(platforms_folder, "platform_car.obj")
-            case 'QUADCOPTER':
+            case _ if 'COPTER' in platform_type:
                 platform_path = os.path.join(platforms_folder, "platform_quadcopter.obj")
-            case 'AIRCRAFT':
+            case 'SR22':
                 platform_path = os.path.join(platforms_folder, "platform_aircraft.obj")
 
         # Deselect all objects before import
@@ -256,7 +256,7 @@ class ScannerSettingsToPlatformOperator(bpy.types.Operator):
 
         scene = context.scene
         # Get all the selected platforms object
-        selected_platform_objs = [obj for obj in context.selected_objects if obj.name.startswith("Platform_")]
+        selected_platform_objs = [obj for obj in context.selected_objects if obj.name.lower().startswith("platform_")]
         if not selected_platform_objs:
             show_message_box("Select a platform object to transfer the scanner settings to it.", title="Error", icon='ERROR')
             return {'CANCELLED'}
@@ -274,6 +274,7 @@ class ScannerSettingsToPlatformOperator(bpy.types.Operator):
                 platform_obj["scannerStgs_scan_freq"] = scene.scannerStgs_scan_freq
                 platform_obj["scannerStgs_vertical_res"] = scene.scannerStgs_vertical_res
                 platform_obj["scannerStgs_horizontal_res"] = scene.scannerStgs_horizontal_res
+                platform_obj["scannerStgs_beam_divergence_angle"] = scene.scannerStgs_beam_divergence_angle
 
                 platform_obj["scannerStgs_name"] = dict_scanners[scene.scannerStgs_name.lower()]
                 platform_obj["helios_platform_type"] = dict_platforms[scene.helios_platform_type.lower()]
@@ -317,7 +318,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
             return {'CANCELLED'}
         
         # Check if there is a platform in the scene
-        platform_objects = [obj for obj in context.view_layer.objects if "Platform_" in obj.name]
+        platform_objects = [obj for obj in context.view_layer.objects if "platform_" in obj.name.lower()]
         if not platform_objects:
             self.report({'ERROR'}, "No platform found in the scene...")
             return {'CANCELLED'}
@@ -338,7 +339,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
 
         # Check wether if all platforms have the same scanner settings
         different_scannerStgs = False
-        platform_objects = [obj for obj in context.view_layer.objects if "Platform_" in obj.name]
+        platform_objects = [obj for obj in context.view_layer.objects if "platform_" in obj.name.lower()]
         for platform_object in platform_objects:
             scanners_to_import.append(platform_object["scannerStgs_name"])
             platforms_to_import.append(platform_object["helios_platform_type"])
@@ -382,7 +383,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
 
                 script_file.write("# Add platform and scanner\n")
                 if len(platforms_to_import) == 1:
-                    script_file.write("from helios.platforms import {}\n\n".format(platforms_to_import[0]))
+                    script_file.write("from helios.platforms import {}\n".format(platforms_to_import[0]))
                     script_file.write("platform = {}()\n\n".format(platforms_to_import[0]))
                 else:
                     self.report({'ERROR'}, "ABORT: Multiple different platform types not supported yet in the script.")
@@ -393,7 +394,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                     # script_file.write(")\n\n")
 
                 if len(scanners_to_import) == 1:
-                    script_file.write("from helios.scanner import {}\n\n".format(scanners_to_import[0]))
+                    script_file.write("from helios.scanner import {}\n".format(scanners_to_import[0]))
                     script_file.write("scanner = {}()\n".format(scanners_to_import[0]))
                 else:
                     self.report({'ERROR'}, "ABORT: Multiple different scanner types not supported yet in the script.")
@@ -431,7 +432,8 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                             script_file.write("    max_vertical_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_max_vertical_angle"]))
                         script_file.write("    head_rotation={:.3f},    # °/s\n".format(platform_object["scannerStgs_head_rotation"]))
                         script_file.write("    rotation_start_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_rotation_start_angle"]))
-                        script_file.write("    rotation_stop_angle={:.2f} * helios.units.deg\n".format(platform_object["scannerStgs_rotation_stop_angle"]))
+                        script_file.write("    rotation_stop_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_rotation_stop_angle"]))
+                        script_file.write("    beam_divergence_angle={:.5f} * helios.units.rad\n".format(platform_object["scannerStgs_beam_divergence_angle"]))
                         script_file.write(")\n\n")
 
                     script_file.write("# Leg for platform '{}'\n".format(platform_object.name))
