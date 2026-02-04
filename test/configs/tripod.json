@@ -1,0 +1,14 @@
+{
+  "fps": 24,  
+  "position": [ -7.5,0, 2],
+  "scanner_settings": {
+    "pulse_frequency_hz": 500000,
+    "scan_frequency_hz": 120,
+    "min_vertical_angle_deg": -40,
+    "max_vertical_angle_deg": 60,
+    "head_rotation_degPerS": 5
+  },
+  "scene_parts": {
+    "garden": "test/sceneparts/garden.obj"
+  }
+}

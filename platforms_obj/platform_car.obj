@@ -1,6 +1,6 @@
 # Blender 4.4.3
 # www.blender.org
-g vehicle_vehicle
+g Platform_Car
 v 0.001125 -0.609563 1.651203
 v 0.001125 -0.455164 1.655244
 v 0.001125 -0.095810 1.643058

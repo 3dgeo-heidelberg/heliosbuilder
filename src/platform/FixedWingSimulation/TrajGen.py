@@ -69,7 +69,7 @@ def apply_flight_irregularities(path, time_array, dynamics):
 
 
 def generate_trajectory(config):
-    fps = 24 # frame per second
+    fps = config["fps"] # frame per second
     cfg_trajectory = config["trajectory"]
     step_dist = cfg_trajectory["speed"] / fps
     waypoints = np.array(cfg_trajectory["waypoints"])
