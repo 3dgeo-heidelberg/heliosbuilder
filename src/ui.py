@@ -53,11 +53,11 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
         
         if scene.helios_root is False:
             return
-        
-        layout.prop(scene, "scannerStgs_name", text="Scanner")
 
         col = layout.column(align=True)
         # Rotation Settings Group
+        col.prop(scene, "scannerStgs_name", text="Scanner")
+        col.separator()
         col.label(text="Rotation & angles:")
 
         row = col.row(align=True)

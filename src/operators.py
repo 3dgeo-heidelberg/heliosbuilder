@@ -399,11 +399,6 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 self.report({'INFO'}, "Not all platforms have the same scanner settings. The script will use individual settings per platform.")
         
         # Get unique scanner and platform to import
-
-        #########
-        # TODO: scannerStgs_name does not update automatically for the script
-        #########
-
         types_of_platforms_to_import = list(set(platforms_to_import))
         types_of_scanners_to_import = list(set(scanners_to_import))
         if len(types_of_platforms_to_import) != 1:

@@ -42,12 +42,6 @@ def register():
         default=""
     )
     
-    scene.scannerStgs_name = EnumProperty(
-        name="Predefined Scanners",
-        description="Select a predefined scanner from the XML",
-        items=get_scanner_items
-    )
-
     scene.helios_platform_type = EnumProperty(
         name="Platform type",
         description="Type of platform to import",
@@ -82,6 +76,13 @@ def register():
     scene.waypoints = CollectionProperty(type=WaypointItem)
     scene.platform_mode = StringProperty(name="Platform Mode", default="TLS", description="Type of platform: TLS (tripod), MLS (mobile laser scanning), ULS (unmanned laser scanning), ALS (airborne laser scanning)")
     scene.platform_speed = FloatProperty(name="Speed", default=3, precision=3, description="Speed of the platform in meters per second.")
+    
+    scene.scannerStgs_name = EnumProperty(
+        name="Predefined Scanners",
+        description="Select a predefined scanner from the XML",
+        update=ScannerSettingsToPlatformOperator.execute,
+        items=get_scanner_items
+    )
     scene.scannerStgs_head_rotation = FloatProperty(name="Head Rotation", default=0.1, update=ScannerSettingsToPlatformOperator.execute, description="Speed of scanner head rotation in degrees per second. Can be positive for counterclockwise rotation or negative for clockwise rotation. If this setting is a negative value, make sure that 'Rotation Start Angle' is larger than 'Rotation Stop Angle'.")
     scene.scannerStgs_rotation_start_angle = FloatProperty(name="Rotation Start Angle", default=0, update=ScannerSettingsToPlatformOperator.execute, description="Angles to start and stop scanner head rotation to define the horizontal FOV. The angle is counted *counter-clockwise from the positive y-Axis (= 0°). In contrast to a geodetic interpretation, we consider the y-Axis to be pointing North when working with georeferenced scene data, i.e., GeoTiff Inputs. Angles are assumed mathematically positive, i.e. going counter-clockwise, which is contrary to an azimuth value.")
     scene.scannerStgs_rotation_stop_angle = FloatProperty(name="Rotation Stop Angle", default=360, update=ScannerSettingsToPlatformOperator.execute, description="Angles to start and stop scanner head rotation to define the horizontal FOV. The angle is counted *counter-clockwise from the positive y-Axis (= 0°). In contrast to a geodetic interpretation, we consider the y-Axis to be pointing North when working with georeferenced scene data, i.e., GeoTiff Inputs. Angles are assumed mathematically positive, i.e. going counter-clockwise, which is contrary to an azimuth value.")
@@ -100,13 +101,13 @@ def unregister():
     scene = bpy.types.Scene
     del scene.helios_root
     del scene.helios_platform_type
-    del scene.scannerStgs_name
     del scene.verbosity_dropdown
     del scene.format_dropdown
 
     del scene.waypoints
     del scene.platform_mode
     del scene.platform_speed
+    del scene.scannerStgs_name
     del scene.scannerStgs_head_rotation
     del scene.scannerStgs_rotation_start_angle
     del scene.scannerStgs_rotation_stop_angle
