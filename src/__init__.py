@@ -1,7 +1,5 @@
-import xml.etree.ElementTree as ET
-import os
 import bpy
-from bpy.props import StringProperty, EnumProperty, IntProperty, FloatProperty
+from bpy.props import StringProperty, EnumProperty, IntProperty, FloatProperty, CollectionProperty, BoolProperty
 from bpy.utils import register_class, unregister_class
 
 from .operators import *
@@ -20,23 +18,40 @@ bl_info = {
 
 def register():
     scene = bpy.types.Scene
+
+    # Operator registration
+    register_class(ImportHeliosRootFolder)
+    register_class(ImportSceneOperator)
+    register_class(ImportPlatformOperator)
+    register_class(ScannerSettingsToPlatformOperator)
+    # Main panel registration
+    register_class(HELIOSPanel)
+    # Sub panel registration
+    register_class(HELIOS_Scene_SubPanel)
+    register_class(HELIOS_Scanner_SubPanel)
+    register_class(HELIOS_Platform_SubPanel)
+    register_class(HELIOS_Survey_SubPanel)
+    register_class(CreateHeliosScriptOperator)
+    register_class(HELIOS_ExportScript_SubPanel)
+    register_class(WaypointItem)
+
     scene.helios_root = StringProperty(
         name="HELIOS++ root folder",
         description="Root folder",
         subtype='DIR_PATH',
         default=""
     )
-
-    scene.helios_platform_type = EnumProperty(
-        name="Platform type",
-        description="Type of platform to import",
-        items=get_platform_items
-    )
     
     scene.scannerStgs_name = EnumProperty(
         name="Predefined Scanners",
         description="Select a predefined scanner from the XML",
         items=get_scanner_items
+    )
+
+    scene.helios_platform_type = EnumProperty(
+        name="Platform type",
+        description="Type of platform to import",
+        items=get_platform_items
     )
 
     scene.verbosity_dropdown = EnumProperty(
@@ -64,21 +79,9 @@ def register():
         default='LAZ'
     )
 
-    # Operator registration
-    register_class(ImportHeliosRootFolder)
-    register_class(ImportSceneOperator)
-    register_class(ImportPlatformOperator)
-    register_class(ScannerSettingsToPlatformOperator)
-    # Main panel registration
-    register_class(HELIOSPanel)
-    # Sub panel registration
-    register_class(HELIOS_Scene_SubPanel)
-    register_class(HELIOS_Platform_SubPanel)
-    register_class(HELIOS_Scanner_SubPanel)
-    register_class(HELIOS_Survey_SubPanel)
-    register_class(CreateHeliosScriptOperator)
-    register_class(HELIOS_ExportScript_SubPanel)
-
+    scene.waypoints = CollectionProperty(type=WaypointItem)
+    scene.platform_mode = StringProperty(name="Platform Mode", default="TLS", description="Type of platform: TLS (tripod), MLS (mobile laser scanning), ULS (unmanned laser scanning), ALS (airborne laser scanning)")
+    scene.platform_speed = FloatProperty(name="Speed", default=3, precision=3, description="Speed of the platform in meters per second.")
     scene.scannerStgs_head_rotation = FloatProperty(name="Head Rotation", default=0.1, update=ScannerSettingsToPlatformOperator.execute, description="Speed of scanner head rotation in degrees per second. Can be positive for counterclockwise rotation or negative for clockwise rotation. If this setting is a negative value, make sure that 'Rotation Start Angle' is larger than 'Rotation Stop Angle'.")
     scene.scannerStgs_rotation_start_angle = FloatProperty(name="Rotation Start Angle", default=0, update=ScannerSettingsToPlatformOperator.execute, description="Angles to start and stop scanner head rotation to define the horizontal FOV. The angle is counted *counter-clockwise from the positive y-Axis (= 0°). In contrast to a geodetic interpretation, we consider the y-Axis to be pointing North when working with georeferenced scene data, i.e., GeoTiff Inputs. Angles are assumed mathematically positive, i.e. going counter-clockwise, which is contrary to an azimuth value.")
     scene.scannerStgs_rotation_stop_angle = FloatProperty(name="Rotation Stop Angle", default=360, update=ScannerSettingsToPlatformOperator.execute, description="Angles to start and stop scanner head rotation to define the horizontal FOV. The angle is counted *counter-clockwise from the positive y-Axis (= 0°). In contrast to a geodetic interpretation, we consider the y-Axis to be pointing North when working with georeferenced scene data, i.e., GeoTiff Inputs. Angles are assumed mathematically positive, i.e. going counter-clockwise, which is contrary to an azimuth value.")
@@ -94,19 +97,42 @@ def register():
     scene.scannerStgs_horizontal_res = FloatProperty(name="Horizontal Resolution", default=0.0, update=ScannerSettingsToPlatformOperator.execute, description= "Targeted resolution in degrees in the direction of the head rotation (for static platforms). Setting this will overwrite the 'Head Rotation' value")
 
 def unregister():
-    del bpy.types.Scene.helios_root
-    del bpy.types.Scene.helios_platform_type
-    del bpy.types.Scene.scannerStgs_name
-    del bpy.types.Scene.verbosity_dropdown
-    del bpy.types.Scene.format_dropdown
+    scene = bpy.types.Scene
+    del scene.helios_root
+    del scene.helios_platform_type
+    del scene.scannerStgs_name
+    del scene.verbosity_dropdown
+    del scene.format_dropdown
+
+    del scene.waypoints
+    del scene.platform_mode
+    del scene.platform_speed
+    del scene.scannerStgs_head_rotation
+    del scene.scannerStgs_rotation_start_angle
+    del scene.scannerStgs_rotation_stop_angle
+    del scene.scannerStgs_pulse_freq
+    del scene.scannerStgs_scan_angle
+    del scene.scannerStgs_min_vertical_angle
+    del scene.scannerStgs_max_vertical_angle
+    del scene.scannerStgs_scan_freq
+    del scene.scannerStgs_beam_divergence_angle
+    del scene.scannerStgs_trajectory_time_interval
+    del scene.scannerStgs_vertical_res
+    del scene.scannerStgs_horizontal_res
+
     unregister_class(ImportHeliosRootFolder)
     unregister_class(ImportSceneOperator)
     unregister_class(ImportPlatformOperator)
     unregister_class(ScannerSettingsToPlatformOperator)
     unregister_class(HELIOSPanel)
     unregister_class(HELIOS_Scene_SubPanel)
-    unregister_class(HELIOS_Platform_SubPanel)
     unregister_class(HELIOS_Scanner_SubPanel)
+    unregister_class(HELIOS_Platform_SubPanel)
     unregister_class(HELIOS_Survey_SubPanel)
     unregister_class(CreateHeliosScriptOperator)
     unregister_class(HELIOS_ExportScript_SubPanel)
+    unregister_class(WaypointItem)
+
+class WaypointItem(bpy.types.PropertyGroup):
+    # This vector property stores the X, Y, Z
+    co: bpy.props.FloatVectorProperty(name="Coordinates", size=3)
