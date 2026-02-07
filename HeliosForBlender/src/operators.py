@@ -141,9 +141,9 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
     filepath: bpy.props.StringProperty(subtype="FILE_PATH")
 
     def invoke(self, context, event):
-        if context.scene.scannerStgs_name == "":
-            self.report({'ERROR'}, "Specify scanner settings first.")
-            return {'CANCELLED'}
+        # if context.scene.scannerStgs_name == "":
+        #     self.report({'ERROR'}, "Specify scanner settings first.")
+        #     return {'CANCELLED'}
         if self.source == "STATIC":
             return self.execute(context)
         elif self.source == "WAYPOINTS_FILE":
@@ -182,9 +182,9 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
         bpy.ops.object.select_all(action='DESELECT')
         
         # Import the platform
-        if scene.scannerStgs_name == "":
-            self.report({'ERROR'}, "No scanner specified...")
-            return {'CANCELLED'}
+        # if scene.scannerStgs_name == "":
+        #     self.report({'ERROR'}, "No scanner specified...")
+        #     return {'CANCELLED'}
         if int(bpy.app.version_string[0]) > 3:
             bpy.ops.wm.obj_import(filepath=platform_path, up_axis='Z', forward_axis='Y')
         else:
@@ -295,7 +295,7 @@ class ScannerSettingsToPlatformOperator(bpy.types.Operator):
         # Get all the selected platforms object
         selected_platform_objs = [obj for obj in context.selected_objects if obj.name.lower().startswith("platform_")]
         if not selected_platform_objs:
-            show_message_box("Select a platform object to transfer the scanner settings to it.", title="Error", icon='ERROR')
+            # show_message_box("Select a platform object to transfer the scanner settings to it.", title="Error", icon='ERROR')
             return {'CANCELLED'}
         
         for obj in context.selected_objects:
@@ -410,11 +410,11 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
         
         try:
             with open(script_path, 'w') as script_file:
-                script_file.write("###############################################\n")
-                script_file.write("#### Auto-generated HELIOS++ Survey Script ####\n")
-                script_file.write("####    from the Blender HELIOS++ Add-On   ####\n")
-                script_file.write("####          {}          ####\n".format(now))
-                script_file.write("###############################################\n\n")
+                script_file.write("#################################################\n")
+                script_file.write("####  Auto-generated HELIOS++ survey script  ####\n")
+                script_file.write("####  from the HELIOS++ for Blender add-on   ####\n")
+                script_file.write("####           {}           ####\n".format(now))
+                script_file.write("#################################################\n\n")
 
                 script_file.write("# Import HELIOS++ modules\n")
                 script_file.write("import helios\n")

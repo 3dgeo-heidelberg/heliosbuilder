@@ -50,8 +50,9 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         scene = context.scene
-        
-        if scene.helios_root is False:
+
+        if scene.helios_root == "" or scene.helios_platform_type is None:
+            layout.label(text="")
             return
 
         col = layout.column(align=True)
@@ -135,7 +136,8 @@ class HELIOS_Platform_SubPanel(bpy.types.Panel):
         layout = self.layout
         scene = context.scene
 
-        if scene.helios_root == "" or scene.scannerStgs_name == "":
+        current_scannerStgs_name = scene.get("scannerStgs_name", "")
+        if scene.helios_root == "" or current_scannerStgs_name == "":
             layout.label(text="")
             return
 
@@ -181,7 +183,8 @@ class HELIOS_Survey_SubPanel(bpy.types.Panel):
         layout = self.layout
         scene = context.scene
 
-        if scene.helios_root == "" or scene.scannerStgs_name == "" or scene.helios_platform_type is None:
+        current_scannerStgs_name = scene.get("scannerStgs_name", "")
+        if scene.helios_root == "" or scene.helios_platform_type is None or current_scannerStgs_name == "":
             layout.label(text="")
             return
         
@@ -206,12 +209,11 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         scene = context.scene
-        # layout.separator()
 
-
-        if scene.helios_root == "" or scene.scannerStgs_name == "" or scene.helios_platform_type is None:
+        current_scannerStgs_name = scene.get("scannerStgs_name", "")
+        if scene.helios_root == "" or scene.helios_platform_type is None or current_scannerStgs_name == "":
             return
         
-        col = layout.column()
+        col = layout.column()   
         col.scale_y = 1.5
         col.operator(CreateHeliosScriptOperator.bl_idname, text="Create HELIOS++ Script", icon='FILE_SCRIPT')
