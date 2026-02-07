@@ -7,7 +7,7 @@ A compact Blender add-on to compose scenes and import platform trajectories for 
 ## 💻 Installation
 - Clone the repository
 ```bash
-git clone https://github.com/wialb/HELIOS_traj.git
+git clone https://github.com/wialb/helios4blender.git
 ```
 - Copy platform OBJ assets to HELIOS++ root
 ```bash
