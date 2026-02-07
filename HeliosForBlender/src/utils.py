@@ -10,10 +10,6 @@ def get_platform_items(self, context):
     """Callback to dynamically populate the scanner dropdown."""
     items = []
     root_path = context.scene.helios_root
-    
-    # Check if path exists
-    if not root_path or not os.path.exists(root_path):
-        return [('NONE', "Select Root First", "")]
 
     # Construct the path to the XML
     path_to_platforms = os.path.join(bpy.path.abspath(root_path), "python/helios/data/platforms.xml")
@@ -27,6 +23,8 @@ def get_platform_items(self, context):
                 if s_id:
                     if s_id == "tripod":
                         s_id_tripod = s_id
+                        continue
+                    elif "linearpath" not in s_id.lower():
                         continue
                     # Format: (identifier, display name, description)
                     items.append((s_id.upper().replace(" ", "_"), s_id, ""))
@@ -46,11 +44,10 @@ def get_platform_items(self, context):
 def get_scanner_items(self, context):
     """Callback to dynamically populate the scanner dropdown."""
     root_path = context.scene.helios_root
-    traj_type = context.scene.helios_platform_type
     
     # Check if path exists
-    if not root_path or not traj_type:
-        return [('NONE', "Select Root and Platform First", "")]
+    if not root_path:
+        return [('NONE', "Select root first", "")]
 
     paths_to_scanners = {"TLS/MLS":"python/helios/data/scanners_tls.xml",
                          "ALS":"python/helios/data/scanners_als.xml"}

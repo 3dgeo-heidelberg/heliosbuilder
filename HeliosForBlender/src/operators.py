@@ -125,102 +125,142 @@ class ImportSceneOperator(bpy.types.Operator, ImportHelper):
             
 class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
     """
-    Import a HELIOS++ trajectory file and animate a platform.
+    Specify waypoints to create a linear trajectory and animate a platform.
 
-    This operator loads a trajectory file (.trj), imports the
+    This operator creates a simple linear trajectory, imports the
     corresponding platform model (car, quadcopter, or aircraft), and creates
     keyframed animation for its positions and orientations in Blender.
     """
 
-    bl_idname = "import_anim.trajectory"
-    bl_label = "Import trajectory"
+    bl_idname = "import_anim.heliosplatform"
+    bl_label = "Import platform"
     bl_options = {'REGISTER', 'UNDO'}
 
-    filter_glob: StringProperty(default="*.trj", options={'HIDDEN'})
+    filter_glob: StringProperty(default="*.txt;*.csv", options={'HIDDEN'})
+    source: StringProperty(options={'HIDDEN'})
+    filepath: bpy.props.StringProperty(subtype="FILE_PATH")
 
     def invoke(self, context, event):
-        if context.scene.helios_platform_type == 'TRIPOD':
+        if context.scene.scannerStgs_name == "":
+            self.report({'ERROR'}, "Specify scanner settings first.")
+            return {'CANCELLED'}
+        if self.source == "STATIC":
             return self.execute(context)
-        context.window_manager.fileselect_add(self)
-        return {'RUNNING_MODAL'}
+        elif self.source == "WAYPOINTS_FILE":
+            context.window_manager.fileselect_add(self)
+            return {'RUNNING_MODAL'}
+        
+        return {'CANCELLED'}
 
     def execute(self, context):
-        platform_type = context.scene.helios_platform_type
+        scene = context.scene
+        platform_type = scene.helios_platform_type
         
-        helios_root = context.scene.helios_root
+        helios_root = scene.helios_root
         if not helios_root:
-            self.report({'ERROR'}, "Select a HELIOS++ root folder first...")
+            self.report({'ERROR'}, "Select a HELIOS++ root folder first.")
             return {'CANCELLED'}
         
         platforms_folder = os.path.join(helios_root, "platforms_obj/")
 
-        # TODO Change this part with the actual names
         # Get the file path of the choosen platform
         match platform_type:
             case 'TRIPOD':
                 platform_path = os.path.join(platforms_folder, "platform_tripod.obj")
+                scene.platform_mode = "TLS"
             case _ if any(x in platform_type for x in ['CAR', 'VEHICLE', 'TRACTOR', 'SIMPLE']):
                 platform_path = os.path.join(platforms_folder, "platform_car.obj")
+                scene.platform_mode = "MLS"
             case _ if 'COPTER' in platform_type:
                 platform_path = os.path.join(platforms_folder, "platform_quadcopter.obj")
+                scene.platform_mode = "ULS"
             case 'SR22':
                 platform_path = os.path.join(platforms_folder, "platform_aircraft.obj")
+                scene.platform_mode = "ALS"
 
         # Deselect all objects before import
         bpy.ops.object.select_all(action='DESELECT')
-
-        # If object already imported, delete it
-        for obj in bpy.context.collection.objects:
-            if obj.name in os.path.basename(platform_path):
-                obj.select_set(True)
-                bpy.ops.object.delete()
-                break
         
         # Import the platform
-        if context.scene.scannerStgs_name == "":
+        if scene.scannerStgs_name == "":
             self.report({'ERROR'}, "No scanner specified...")
             return {'CANCELLED'}
         if int(bpy.app.version_string[0]) > 3:
-            obj = bpy.ops.wm.obj_import(filepath=platform_path, up_axis='Z')
+            bpy.ops.wm.obj_import(filepath=platform_path, up_axis='Z', forward_axis='Y')
         else:
-            obj = bpy.ops.import_scene.obj(filepath=platform_path)
-
+            bpy.ops.import_scene.obj(filepath=platform_path, axis_up='Z', axis_forward='Y')
+        
         imported_objs = [obj for obj in context.selected_objects]
         if not imported_objs:
             self.report({'ERROR'}, "No object imported.")
             return {'CANCELLED'}
         obj = imported_objs[0]
 
-        if platform_type == 'TRIPOD':
+        if scene.platform_mode == 'TLS':
             # For tripod, set position directly from user input
-            obj.location.x = context.scene.tripod_x
-            obj.location.y = context.scene.tripod_y
-            obj.location.z = context.scene.tripod_z
+            obj.location.x = scene.tripod_x
+            obj.location.y = scene.tripod_y
+            obj.location.z = scene.tripod_z
             self.report({'INFO'}, f"Tripod positioned at ({obj.location.x:.2f}, {obj.location.y:.2f}, {obj.location.z:.2f}).")
-            ScannerSettingsToPlatformOperator()
+            ScannerSettingsToPlatformOperator.execute(self, context)
             return {'FINISHED'}
 
-        try:
+        elif scene.platform_mode in ['MLS', 'ULS', 'ALS']:
+            scene.waypoints.clear()  # Clear existing waypoints
             obj.rotation_mode = 'XYZ'
+            current_frame = 1                       # Start at frame 1
+            speed = scene.platform_speed    # m/s
+            fps = scene.render.fps          # Frames per second
+            last_frame = 1
             with open(self.filepath, 'r') as file:
                 reader = csv.reader(file)
-                for row in reader:
-                    if row and not row[0].startswith("#"):
-                        time = float(row[0])
-                        roll = math.radians(float(row[1]))
-                        pitch = math.radians(float(row[2]))
-                        yaw = math.radians(float(row[3]))
-                        x = float(row[4])
-                        y = float(row[5])
-                        z = float(row[6])
+                for enum, row in enumerate(reader):
+                    item = scene.waypoints.add()
+                    item.co = [float(row[0]), float(row[1]), float(row[2])]
 
-                        frame = int(time * 24)  # 24 FPS
-                        obj.location = (x, y, z)
-                        obj.rotation_euler = Euler((roll, pitch, yaw), 'XYZ')
+                    if enum == 0:
+                        # Initialize starting point
+                        x0, y0, z0 = map(float, row[:3])
+                    x1, y1, z1 = map(float, row[:3])
 
-                        obj.keyframe_insert(data_path="location", frame=frame)
-                        obj.keyframe_insert(data_path="rotation_euler", frame=frame)
+                    dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
+                    dist = math.sqrt(dx**2 + dy**2 + dz**2)
 
+                    if dist > 0:
+                        # Total frames for this specific segment
+                        segment_frames = (dist / speed) * fps
+                        
+                        # Orientation (calculated once per segment to look forward)
+                        yaw = math.atan2(dy, dx)
+                        pitch = -math.asin(dz / dist)
+                        
+                        # Loop to create intermediate keyframes
+                        sub_steps = max(int(segment_frames), 1)  # Ensure at least one step
+                        for i in range(1, sub_steps + 1):
+                            # t is a value from 0.0 to 1.0 (the "percentage" of the path)
+                            t = i / sub_steps
+                            
+                            # Interpolated position: Start + (Total_Difference * percentage)
+                            interp_x = x0 + (dx * t)
+                            interp_y = y0 + (dy * t)
+                            interp_z = z0 + (dz * t)
+                            
+                            # Calculate the specific frame for this sub-step
+                            target_frame = current_frame + (segment_frames * t)
+                            
+                            obj.location = (interp_x, interp_y, interp_z)
+                            obj.rotation_euler = (0.0, pitch, yaw)
+
+                            obj.keyframe_insert(data_path="location", frame=int(target_frame))
+                            obj.keyframe_insert(data_path="rotation_euler", frame=int(target_frame))
+
+                        # Advance the master frame counter
+                        current_frame += segment_frames
+
+                    # Update starting point for next segment
+                    x0, y0, z0 = x1, y1, z1
+                    last_frame = int(current_frame)
+            
             # Set all keyframe interpolation to linear
             if obj.animation_data:
                 for fcurve in obj.animation_data.action.fcurves:
@@ -228,14 +268,11 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
                         kf.interpolation = 'LINEAR'
 
             # Set final Blender playback frame to the last animation frame
-            context.scene.frame_end = frame
+            scene.frame_end = last_frame
 
+            ScannerSettingsToPlatformOperator.execute(self, context)
             self.report({'INFO'}, "Trajectory imported and animation created.")
             return {'FINISHED'}
-
-        except Exception as e:
-            self.report({'ERROR'}, str(e))
-            return {'CANCELLED'}
 
 class ScannerSettingsToPlatformOperator(bpy.types.Operator):
     """
@@ -260,32 +297,32 @@ class ScannerSettingsToPlatformOperator(bpy.types.Operator):
         if not selected_platform_objs:
             show_message_box("Select a platform object to transfer the scanner settings to it.", title="Error", icon='ERROR')
             return {'CANCELLED'}
-
-        try:
-            for platform_obj in selected_platform_objs:
+        
+        for obj in context.selected_objects:
+            if obj.name.lower().startswith("platform_"):
                 # Update custom properties
-                platform_obj["scannerStgs_head_rotation"] = scene.scannerStgs_head_rotation
-                platform_obj["scannerStgs_rotation_start_angle"] = scene.scannerStgs_rotation_start_angle
-                platform_obj["scannerStgs_rotation_stop_angle"] = scene.scannerStgs_rotation_stop_angle
-                platform_obj["scannerStgs_pulse_freq"] = scene.scannerStgs_pulse_freq
-                platform_obj["scannerStgs_scan_angle"] = scene.scannerStgs_scan_angle
-                platform_obj["scannerStgs_min_vertical_angle"] = scene.scannerStgs_min_vertical_angle
-                platform_obj["scannerStgs_max_vertical_angle"] = scene.scannerStgs_max_vertical_angle
-                platform_obj["scannerStgs_scan_freq"] = scene.scannerStgs_scan_freq
-                platform_obj["scannerStgs_vertical_res"] = scene.scannerStgs_vertical_res
-                platform_obj["scannerStgs_horizontal_res"] = scene.scannerStgs_horizontal_res
-                platform_obj["scannerStgs_beam_divergence_angle"] = scene.scannerStgs_beam_divergence_angle
+                try:
+                    obj["waypoints"] = [list([item.co[0], item.co[1], item.co[2]]) for item in scene.waypoints]
+                except Exception as e:
+                    pass
+                obj["scannerStgs_head_rotation"] = scene.scannerStgs_head_rotation
+                obj["scannerStgs_rotation_start_angle"] = scene.scannerStgs_rotation_start_angle
+                obj["scannerStgs_rotation_stop_angle"] = scene.scannerStgs_rotation_stop_angle
+                obj["scannerStgs_pulse_freq"] = scene.scannerStgs_pulse_freq
+                obj["scannerStgs_scan_angle"] = scene.scannerStgs_scan_angle
+                obj["scannerStgs_min_vertical_angle"] = scene.scannerStgs_min_vertical_angle
+                obj["scannerStgs_max_vertical_angle"] = scene.scannerStgs_max_vertical_angle
+                obj["scannerStgs_scan_freq"] = scene.scannerStgs_scan_freq
+                obj["scannerStgs_vertical_res"] = scene.scannerStgs_vertical_res
+                obj["scannerStgs_horizontal_res"] = scene.scannerStgs_horizontal_res
+                obj["scannerStgs_beam_divergence_angle"] = scene.scannerStgs_beam_divergence_angle
 
-                platform_obj["scannerStgs_name"] = dict_scanners[scene.scannerStgs_name.lower()]
-                platform_obj["helios_platform_type"] = dict_platforms[scene.helios_platform_type.lower()]
+                obj["scannerStgs_name"] = dict_scanners[scene.scannerStgs_name.lower()]
+                obj["helios_platform_type"] = dict_platforms[scene.helios_platform_type.lower()]
                 # helios_platform_type = platform_obj.name.replace("Platform_", "").split('.')[0]
                 # platform_obj["helios_platform_type"] = dict_platforms[helios_platform_type.lower()]
-                
-            # show_message_box(f"Scanner settings transferred to the folling platforms: {join_selected_platform_objs}.", icon='CHECKMARK')
-        except Exception as e:
-            show_message_box(str(e), icon='ERROR')
-
-
+            
+        # show_message_box(f"Scanner settings transferred to the folling platforms: {join_selected_platform_objs}.", icon='CHECKMARK')
 
 class CreateHeliosScriptOperator(bpy.types.Operator):
     """
@@ -362,8 +399,14 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 self.report({'INFO'}, "Not all platforms have the same scanner settings. The script will use individual settings per platform.")
         
         # Get unique scanner and platform to import
-        platforms_to_import = list(set(platforms_to_import))
-        scanners_to_import = list(set(scanners_to_import))
+        types_of_platforms_to_import = list(set(platforms_to_import))
+        types_of_scanners_to_import = list(set(scanners_to_import))
+        if len(types_of_platforms_to_import) != 1:
+            self.report({'ERROR'}, "ABORT: Multiple different platform types not supported.")
+            return {'CANCELLED'}
+        if len(types_of_scanners_to_import) != 1:
+            self.report({'ERROR'}, "ABORT: Multiple different scanner types not supported.")
+            return {'CANCELLED'}
         
         try:
             with open(script_path, 'w') as script_file:
@@ -373,46 +416,20 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 script_file.write("####          {}          ####\n".format(now))
                 script_file.write("###############################################\n\n")
 
-                # script_file.write("# General imports\n")
-                # script_file.write("import sys, os\n")
-                # script_file.write("import numpy as np\n\n")
-
                 script_file.write("# Import HELIOS++ modules\n")
                 script_file.write("import helios\n")
                 script_file.write("from helios.settings import OutputFormat, LogVerbosity\n\n")
 
                 script_file.write("# Add platform and scanner\n")
-                if len(platforms_to_import) == 1:
-                    script_file.write("from helios.platforms import {}\n".format(platforms_to_import[0]))
-                    script_file.write("platform = {}()\n\n".format(platforms_to_import[0]))
-                else:
-                    self.report({'ERROR'}, "ABORT: Multiple different platform types not supported yet in the script.")
-                    return {'CANCELLED'}
-                    # join_platforms_to_import = ",\n    ".join(platforms_to_import)
-                    # script_file.write("from helios.platforms import (\n")
-                    # script_file.write("{}".format(join_platforms_to_import))
-                    # script_file.write(")\n\n")
-
-                if len(scanners_to_import) == 1:
-                    script_file.write("from helios.scanner import {}\n".format(scanners_to_import[0]))
-                    script_file.write("scanner = {}()\n".format(scanners_to_import[0]))
-                else:
-                    self.report({'ERROR'}, "ABORT: Multiple different scanner types not supported yet in the script.")
-                    return {'CANCELLED'}
-                    # join_scanners_to_import = ",\n    ".join(scanners_to_import)
-                    # script_file.write("from helios.scanner import (\n")
-                    # script_file.write("{}".format(join_scanners_to_import))
-                    # script_file.write(")\n\n")
-
+                script_file.write("from helios.platforms import {}{}\n".format(types_of_platforms_to_import[0], ", DynamicPlatformSettings" if scene.platform_mode != "TLS" else ""))
+                script_file.write("platform = {}()\n\n".format(types_of_platforms_to_import[0]))
+                script_file.write("from helios.scanner import {}\n".format(types_of_scanners_to_import[0]))
+                script_file.write("scanner = {}()\n".format(types_of_scanners_to_import[0]))
+                
                 script_file.write("# Import scene\n")
                 script_file.write("scene_obj = helios.ScenePart.from_obj('{}')\n".format(scene_obj_path))
                 script_file.write("scene = helios.StaticScene(scene_parts=[scene_obj])\n\n")
 
-                # script_file.write("trajectory_settings = helios.platforms.TrajectorySettings(\n")
-                # script_file.write("    time_interval={} \n".format(context.scene.trajectory_time_interval))
-                # script_file.write(")\n\n")
-
-                # 
                 script_file.write("survey = helios.Survey(\n")
                 script_file.write("    scanner=scanner,\n")
                 script_file.write("    platform=platform,\n")
@@ -436,13 +453,24 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                         script_file.write("    beam_divergence_angle={:.5f} * helios.units.rad\n".format(platform_object["scannerStgs_beam_divergence_angle"]))
                         script_file.write(")\n\n")
 
-                    script_file.write("# Leg for platform '{}'\n".format(platform_object.name))
-                    script_file.write("survey.add_leg(\n")
-                    script_file.write("    scanner_settings=scanner_settings,\n")
-                    script_file.write("    x={},\n".format(platform_object.location.x))
-                    script_file.write("    y={},\n".format(platform_object.location.y))
-                    script_file.write("    z={}\n".format(platform_object.location.z))
-                    script_file.write(")\n\n")
+                    if scene.platform_mode != "TLS":
+                        list_waypoints = [list(p) for p in platform_object["waypoints"]]
+                        script_file.write("waypoints = {}\n".format(list_waypoints))
+                        script_file.write("for x, y, z in waypoints:\n")
+                        script_file.write("    platform_settings = DynamicPlatformSettings(x, y, z, speed_m_s={:.3f})\n".format(scene.platform_speed))
+                        script_file.write("    # Leg for platform '{}'\n".format(platform_object.name))
+                        script_file.write("    survey.add_leg(\n")
+                        script_file.write("        scanner_settings=scanner_settings,\n")
+                        script_file.write("        platform_settings=platform_settings\n")
+                        script_file.write("    )\n\n")
+                    else:
+                        script_file.write("# Leg for platform '{}'\n".format(platform_object.name))
+                        script_file.write("survey.add_leg(\n")
+                        script_file.write("    scanner_settings=scanner_settings,\n")
+                        script_file.write("    x={},\n".format(platform_object.location.x))
+                        script_file.write("    y={},\n".format(platform_object.location.y))
+                        script_file.write("    z={}\n".format(platform_object.location.z))
+                        script_file.write(")\n\n")
 
                 script_file.write("survey.run(\n")
                 script_file.write("    verbosity=LogVerbosity.{},\n".format(scene.verbosity_dropdown))
@@ -452,9 +480,9 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
             self.report({'INFO'}, f"HELIOS++ script created at: {script_path}")
 
             if int(bpy.app.version_string[0]) > 3:
-                bpy.ops.wm.obj_export(filepath=scene_obj_path, export_selected_objects=True, up_axis='Z')
+                bpy.ops.wm.obj_export(filepath=scene_obj_path, export_selected_objects=True, up_axis='Z', export_triangulated_mesh=True)
             else:
-                bpy.ops.export_scene.obj(filepath=scene_obj_path, use_selection=True, axis_up='Z')
+                bpy.ops.export_scene.obj(filepath=scene_obj_path, use_selection=True, axis_up='Z', use_triangles=True)
             return {'FINISHED'}
         except Exception as e:
             self.report({'ERROR'}, str(e))

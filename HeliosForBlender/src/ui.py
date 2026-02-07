@@ -1,5 +1,6 @@
 import bpy
 from .operators import *
+from .utils import *
 
 class HELIOSPanel(bpy.types.Panel):
     """
@@ -38,35 +39,6 @@ class HELIOS_Scene_SubPanel(bpy.types.Panel):
         layout = self.layout
         layout.operator(ImportSceneOperator.bl_idname, text="Import HELIOS++ from XML", icon='FILE_FOLDER')
 
-class HELIOS_Platform_SubPanel(bpy.types.Panel):
-    bl_label = "Platform Configuration"  # This text appears next to the arrow
-    bl_idname = "VIEW3D_PT_HELIOS_Platform"
-    bl_parent_id = "VIEW3D_PT_HELIOS"    # This creates the arrow link
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'UI'
-    bl_options = {'DEFAULT_CLOSED'}     # The arrow starts closed
-
-    def draw(self, context):
-        layout = self.layout
-        scene = context.scene
-        
-        split = layout.split(factor=0.35)
-        split.label(text="Platform type:")
-        split.prop(scene, "helios_platform_type", text="")
-
-        if scene.helios_platform_type == "TRIPOD":
-            # add x,y,z entry fields for tripod position
-            row = layout.row(align=True)
-            row.prop(scene, "tripod_x", text="X")
-            row.prop(scene, "tripod_y", text="Y")
-            row.prop(scene, "tripod_z", text="Z")
-
-            # Just a button to execute the tripod positioning without file import
-            row = layout.row(align=True)
-            row.operator(ImportPlatformOperator.bl_idname, text="Add tripod")
-        else:
-            layout.operator(ImportPlatformOperator.bl_idname, text="Import trajectory")
-
 class HELIOS_Scanner_SubPanel(bpy.types.Panel):
     bl_label = "Scanner Configuration"  # This text appears next to the arrow
     bl_idname = "VIEW3D_PT_HELIOS_Scanner"
@@ -78,13 +50,14 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         scene = context.scene
-
-        layout.prop(scene, "scannerStgs_name", text="Scanners")
-
-        # Use a column for a vertical list
-        col = layout.column(align=True)
         
+        if scene.helios_root is False:
+            return
+
+        col = layout.column(align=True)
         # Rotation Settings Group
+        col.prop(scene, "scannerStgs_name", text="Scanner")
+        col.separator()
         col.label(text="Rotation & angles:")
 
         row = col.row(align=True)
@@ -150,6 +123,52 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
         left_side.prop(scene, "scannerStgs_beam_divergence_angle", text="Beam Divergence")
         row_split.label(text="rad")
 
+class HELIOS_Platform_SubPanel(bpy.types.Panel):
+    bl_label = "Platform Configuration"  # This text appears next to the arrow
+    bl_idname = "VIEW3D_PT_HELIOS_Platform"
+    bl_parent_id = "VIEW3D_PT_HELIOS"    # This creates the arrow link
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_options = {'DEFAULT_CLOSED'}     # The arrow starts closed
+
+    def draw(self, context):
+        layout = self.layout
+        scene = context.scene
+
+        if scene.helios_root == "" or scene.scannerStgs_name == "":
+            layout.label(text="")
+            return
+
+        layout.prop(scene, "helios_platform_type", text="Platform")
+
+        if scene.helios_platform_type == "TRIPOD":
+            # add x,y,z entry fields for tripod position
+            row = layout.row(align=True)
+            row.prop(scene, "tripod_x", text="X")
+            row.prop(scene, "tripod_y", text="Y")
+            row.prop(scene, "tripod_z", text="Z")
+
+            # Just a button to execute the tripod positioning without file import
+            row = layout.row(align=True)
+            op_text = row.operator(ImportPlatformOperator.bl_idname, text="Add tripod")
+            op_text.source = "STATIC"
+        else:# "LINEARPATH" in scene.helios_platform_type:
+            col = layout.column(align=True)
+            row = col.row(align=True)
+            row_split = row.split(factor=0.9, align=True)
+            left_side = row_split.row(align=True)
+            left_side.prop(scene, "platform_speed", text="Speed")
+            row_split.label(text="m/s")
+
+            col = layout.column(align=True)
+            row = col.row(align=True)
+            row_split = row.split(factor=0.45, align=True)
+            left_side = row_split.row(align=True)
+            left_side.label(text="Input waypoints:")
+            # The button to import the trajectory file and execute the animation
+            op_file = row_split.operator(ImportPlatformOperator.bl_idname, text="File", icon='FILE_FOLDER')
+            op_file.source = "WAYPOINTS_FILE"
+
 class HELIOS_Survey_SubPanel(bpy.types.Panel):
     bl_label = "Survey Configuration"  # This text appears next to the arrow
     bl_idname = "VIEW3D_PT_HELIOS_Survey"
@@ -161,6 +180,10 @@ class HELIOS_Survey_SubPanel(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         scene = context.scene
+
+        if scene.helios_root == "" or scene.scannerStgs_name == "" or scene.helios_platform_type is None:
+            layout.label(text="")
+            return
         
         split = layout.split(factor=0.35)
         split.label(text="Output Format:")
@@ -182,7 +205,12 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
 
     def draw(self, context):
         layout = self.layout
+        scene = context.scene
         # layout.separator()
+
+
+        if scene.helios_root == "" or scene.scannerStgs_name == "" or scene.helios_platform_type is None:
+            return
         
         col = layout.column()
         col.scale_y = 1.5
