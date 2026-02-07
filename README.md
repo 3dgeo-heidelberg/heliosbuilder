@@ -12,9 +12,9 @@ git clone https://github.com/wialb/HELIOS_traj.git
 - Copy platform OBJ assets to HELIOS++ root
 ```bash
 # Linux
-cp -r platforms_obj /path/to/your/HELIOS++/root/
+cp -r platforms_obj </path/to/your/HELIOS++/root/>
 # Windows
-copy platforms_obj \path\to\your\HELIOS++\root\platform
+copy platforms_obj <\path\to\your\HELIOS++\root\>
 ```
 - Install and enable the add-on via Blender Preferences → Add-ons → Install.
 - The panel appears in the 3D Viewport Sidebar under "HELIOS++"      
