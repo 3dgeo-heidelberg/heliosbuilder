@@ -1,5 +1,7 @@
 
-# HELIOS++ for Blender
+# 🔌 HELIOS++ Extension Suite
+
+**HELIOS++ for Blender**
 
 In a compact Blender add-on, create your own scene and generate survey scripts compatible with the [HELIOS++](https://github.com/3dgeo-heidelberg/helios) API.
 
