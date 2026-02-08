@@ -485,20 +485,67 @@ class RunHeliosScriptOperator(bpy.types.Operator):
 
     bl_idname = "wm.run_helios_script"
     bl_label = "Run HELIOS++ script"
+    bl_options = {'REGISTER', 'UNDO'}
 
-    def execute(self, context):
+    # 1. We check conditions in INVOKE, not EXECUTE
+    def invoke(self, context, event):
         scene = context.scene
+        
+        if not scene.script_path:
+            self.report({'ERROR'}, "Create a HELIOS++ script first.")
+            return {'CANCELLED'}
 
+        # If no Conda Env, force the user to see the Dialog
+        if scene.conda_env_name == "":
+            # invoke_props_dialog calls draw(), then waits for 'OK' to call execute()
+            return context.window_manager.invoke_props_dialog(self, width=400)
+        
+        # If everything is fine, run immediately without popup
+        return self.execute(context)
+
+    # 2. This defines what is inside the popup
+    def draw(self, context):
+        layout = self.layout
+        layout.label(text="No conda environment specified!", icon='ERROR')
+        layout.label(text="Attempts to run with default system Python.")
+        layout.label(text="Are you sure?")
+
+    # 3. This runs ONLY when the user clicks "OK" (or runs immediately if no popup needed)
+    def execute(self, context):
+        def show_message_box(message="", title="Message", icon='INFO'):
+            def draw(self, context):
+                layout = self.layout
+                # Split long text into multiple lines so it fits
+                for line in message.split('\n'):
+                    layout.label(text=line)
+
+            bpy.context.window_manager.popup_menu(draw, title=title, icon=icon)
+        scene = context.scene
+        
+        # Build the command
+        if scene.conda_env_name == "":
+            cmd = f"cd \"{scene.helios_root}\" && python \"{scene.script_path}\""
+        else:
+            cmd = f"cd \"{scene.helios_root}\" && conda run -n {scene.conda_env_name} python \"{scene.script_path}\""
+        
+        print(f"Executing: {cmd}")
+        
         try:
-            # Use input conda environment specified by the user to run the script
-            cmd = f"cd && cd {scene.helios_root} && conda run -n {scene.conda_env_name} python \"{scene.script_path}\""
+            # Change cursor to wait so user knows it's working
+            context.window.cursor_modal_set('WAIT')
+            # Run the cmd
             result = subprocess.run(cmd, shell=True, capture_output=True, text=True)
+            
+            context.window.cursor_modal_restore()
+
             if result.returncode == 0:
-                self.report({'INFO'}, f"Script executed successfully:\n{result.stdout}")
+                self.report({'INFO'}, f"Script executed successfully. {result}")
+                return {'FINISHED'}
             else:
-                self.report({'ERROR'}, f"Script execution failed:\n{result.stderr}")
+                show_message_box(message=result.stderr.strip(), title="HELIOS++ Error", icon='ERROR')
                 return {'CANCELLED'}
-            return {'FINISHED'}
+                
         except Exception as e:
-            self.report({'ERROR'}, str(e))
+            context.window.cursor_modal_restore()
+            self.report({'ERROR'}, f"Error: {e}")
             return {'CANCELLED'}
