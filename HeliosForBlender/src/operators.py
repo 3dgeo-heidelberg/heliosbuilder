@@ -7,7 +7,7 @@ from datetime import datetime
 from bpy.props import StringProperty
 from bpy_extras.io_utils import ImportHelper
 from mathutils import Euler
-import numpy as np
+import subprocess
 
 from .properties import dict_scanners, dict_platforms
 
@@ -141,9 +141,6 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
     filepath: bpy.props.StringProperty(subtype="FILE_PATH")
 
     def invoke(self, context, event):
-        # if context.scene.scannerStgs_name == "":
-        #     self.report({'ERROR'}, "Specify scanner settings first.")
-        #     return {'CANCELLED'}
         if self.source == "STATIC":
             return self.execute(context)
         elif self.source == "WAYPOINTS_FILE":
@@ -182,9 +179,6 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
         bpy.ops.object.select_all(action='DESELECT')
         
         # Import the platform
-        # if scene.scannerStgs_name == "":
-        #     self.report({'ERROR'}, "No scanner specified...")
-        #     return {'CANCELLED'}
         if int(bpy.app.version_string[0]) > 3:
             bpy.ops.wm.obj_import(filepath=platform_path, up_axis='Z', forward_axis='Y')
         else:
@@ -206,9 +200,9 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
             return {'FINISHED'}
 
         elif scene.platform_mode in ['MLS', 'ULS', 'ALS']:
-            scene.waypoints.clear()  # Clear existing waypoints
+            scene.waypoints.clear()         # Clear existing waypoints
             obj.rotation_mode = 'XYZ'
-            current_frame = 1                       # Start at frame 1
+            current_frame = 1               # Start at frame 1
             speed = scene.platform_speed    # m/s
             fps = scene.render.fps          # Frames per second
             last_frame = 1
@@ -286,17 +280,11 @@ class ScannerSettingsToPlatformOperator(bpy.types.Operator):
     bl_label = "Transfer Scanner Settings to Platform"
 
     def execute(self, context):
-        def show_message_box(message="", title="Attention", icon='INFO'):
-            def draw(self, context):
-                self.layout.label(text=message)
-            bpy.context.window_manager.popup_menu(draw, title=title, icon=icon)
-
         scene = context.scene
         # Get all the selected platforms object
         selected_platform_objs = [obj for obj in context.selected_objects if obj.name.lower().startswith("platform_")]
         if not selected_platform_objs:
-            # show_message_box("Select a platform object to transfer the scanner settings to it.", title="Error", icon='ERROR')
-            return {'CANCELLED'}
+            return
         
         for obj in context.selected_objects:
             if obj.name.lower().startswith("platform_"):
@@ -319,10 +307,6 @@ class ScannerSettingsToPlatformOperator(bpy.types.Operator):
 
                 obj["scannerStgs_name"] = dict_scanners[scene.scannerStgs_name.lower()]
                 obj["helios_platform_type"] = dict_platforms[scene.helios_platform_type.lower()]
-                # helios_platform_type = platform_obj.name.replace("Platform_", "").split('.')[0]
-                # platform_obj["helios_platform_type"] = dict_platforms[helios_platform_type.lower()]
-            
-        # show_message_box(f"Scanner settings transferred to the folling platforms: {join_selected_platform_objs}.", icon='CHECKMARK')
 
 class CreateHeliosScriptOperator(bpy.types.Operator):
     """
@@ -362,17 +346,18 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
         
         # Export objects as a single OBJ
         folder = datetime.now().strftime("%Y%m%d_%H%M%S")
-        export_dir = os.path.join(bpy.path.abspath(scene.helios_root), f"data/sceneparts/{folder}")
+        export_dir = os.path.join(bpy.path.abspath(scene.helios_root), r"data/sceneparts", f"{folder}")
         os.makedirs(export_dir, exist_ok=True)
-        scene_obj_path = os.path.join(f"{export_dir}/scene_exported.obj")
+        scene_obj_path = os.path.join(f"{export_dir}", "scene_exported.obj")
 
         # Create the HELIOS++ script
         now = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-        script_path = os.path.join(helios_root, f"run_survey_{now}.py")
+        os.makedirs(os.path.join(helios_root, "helioForBlender"), exist_ok=True)
+        scene.script_path = os.path.join(helios_root, "helioForBlender", f"run_survey_{now}.py")
 
         # Change scanner and platform names to their respective module format
-        scanners_to_import = []#dict_scanners[scene.scanner_dropdown.lower()]
-        platforms_to_import = []#dict_platforms[scene.helios_platform_type.lower()]
+        scanners_to_import = []
+        platforms_to_import = []
 
         # Check wether if all platforms have the same scanner settings
         different_scannerStgs = False
@@ -409,7 +394,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
             return {'CANCELLED'}
         
         try:
-            with open(script_path, 'w') as script_file:
+            with open(scene.script_path, 'w') as script_file:
                 script_file.write("#################################################\n")
                 script_file.write("####  Auto-generated HELIOS++ survey script  ####\n")
                 script_file.write("####  from the HELIOS++ for Blender add-on   ####\n")
@@ -477,12 +462,42 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 script_file.write("    format=OutputFormat.{}\n".format(scene.format_dropdown))
                 script_file.write(")\n\n")
 
-            self.report({'INFO'}, f"HELIOS++ script created at: {script_path}")
+            self.report({'INFO'}, f"HELIOS++ script created at: {scene.script_path}")
 
             if int(bpy.app.version_string[0]) > 3:
                 bpy.ops.wm.obj_export(filepath=scene_obj_path, export_selected_objects=True, up_axis='Z', export_triangulated_mesh=True)
             else:
                 bpy.ops.export_scene.obj(filepath=scene_obj_path, use_selection=True, axis_up='Z', use_triangles=True)
+            return {'FINISHED'}
+        except Exception as e:
+            self.report({'ERROR'}, str(e))
+            return {'CANCELLED'}
+        
+
+class RunHeliosScriptOperator(bpy.types.Operator):
+    """
+    Run a HELIOS++ Python script from the add-on.
+
+    This operator allows you to select and execute a HELIOS++ Python script
+    directly from Blender. The script should be located in the HELIOS++ root
+    folder and will be executed using the system's default Python interpreter.
+    """
+
+    bl_idname = "wm.run_helios_script"
+    bl_label = "Run HELIOS++ script"
+
+    def execute(self, context):
+        scene = context.scene
+
+        try:
+            # Use input conda environment specified by the user to run the script
+            cmd = f"cd && cd {scene.helios_root} && conda run -n {scene.conda_env_name} python \"{scene.script_path}\""
+            result = subprocess.run(cmd, shell=True, capture_output=True, text=True)
+            if result.returncode == 0:
+                self.report({'INFO'}, f"Script executed successfully:\n{result.stdout}")
+            else:
+                self.report({'ERROR'}, f"Script execution failed:\n{result.stderr}")
+                return {'CANCELLED'}
             return {'FINISHED'}
         except Exception as e:
             self.report({'ERROR'}, str(e))
