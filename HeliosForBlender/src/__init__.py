@@ -9,8 +9,8 @@ from .ui import *
 bl_info = {
     "name": "HELIOS++ for Blender",
     "author": "William Albert",
-    "version": (0, 1),
-    "blender": (4, 4, 0),
+    "version": (0, 0, 1),
+    "blender": (3, 6, 0),
     "location": "Layout > 3D Viewport > Sidebar > HELIOS++",
     "description": "The scene composition module for the HELIOS++ Extension Suite",
     "category": "Science",
@@ -31,8 +31,9 @@ def register():
     register_class(HELIOS_Scanner_SubPanel)
     register_class(HELIOS_Platform_SubPanel)
     register_class(HELIOS_Survey_SubPanel)
-    register_class(CreateHeliosScriptOperator)
     register_class(HELIOS_ExportScript_SubPanel)
+    register_class(CreateHeliosScriptOperator)
+    register_class(RunHeliosScriptOperator)
     register_class(WaypointItem)
 
     scene.helios_root = StringProperty(
@@ -97,6 +98,9 @@ def register():
     scene.scannerStgs_vertical_res = FloatProperty(name="Vertical Resolution", default=0.0, update=ScannerSettingsToPlatformOperator.execute, description="Targeted resolution in degrees within the scan plane. Setting this will overwrite the 'Scan Frequency' value")
     scene.scannerStgs_horizontal_res = FloatProperty(name="Horizontal Resolution", default=0.0, update=ScannerSettingsToPlatformOperator.execute, description= "Targeted resolution in degrees in the direction of the head rotation (for static platforms). Setting this will overwrite the 'Head Rotation' value")
 
+    scene.script_path = StringProperty(name="Script Path", default="", description="Path to save the generated HELIOS++ script")
+    scene.conda_env_name = StringProperty(name="Conda Environment Name", default="", description="Name of the conda environment where HELIOS++ is installed")
+
 def unregister():
     scene = bpy.types.Scene
     del scene.helios_root
@@ -121,16 +125,20 @@ def unregister():
     del scene.scannerStgs_vertical_res
     del scene.scannerStgs_horizontal_res
 
+    del scene.script_path
+    del scene.conda_env_name
+
     unregister_class(ImportHeliosRootFolder)
     unregister_class(ImportSceneOperator)
     unregister_class(ImportPlatformOperator)
     unregister_class(ScannerSettingsToPlatformOperator)
+    unregister_class(CreateHeliosScriptOperator)
+    unregister_class(RunHeliosScriptOperator)
     unregister_class(HELIOSPanel)
     unregister_class(HELIOS_Scene_SubPanel)
     unregister_class(HELIOS_Scanner_SubPanel)
     unregister_class(HELIOS_Platform_SubPanel)
     unregister_class(HELIOS_Survey_SubPanel)
-    unregister_class(CreateHeliosScriptOperator)
     unregister_class(HELIOS_ExportScript_SubPanel)
     unregister_class(WaypointItem)
 

@@ -28,7 +28,7 @@ class HELIOSPanel(bpy.types.Panel):
         layout.operator(ImportHeliosRootFolder.bl_idname, text="Select folder", icon='FILE_FOLDER')
 
 class HELIOS_Scene_SubPanel(bpy.types.Panel):
-    bl_label = "Scene Import"  # This text appears next to the arrow
+    bl_label = "Scene Import (optional)"  # This text appears next to the arrow
     bl_idname = "VIEW3D_PT_HELIOS_Scene"
     bl_parent_id = "VIEW3D_PT_HELIOS"    # This creates the arrow link
     bl_space_type = 'VIEW_3D'
@@ -50,8 +50,9 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         scene = context.scene
-        
-        if scene.helios_root is False:
+
+        if scene.helios_root == "" or scene.helios_platform_type is None:
+            layout.label(text="")
             return
 
         col = layout.column(align=True)
@@ -135,7 +136,12 @@ class HELIOS_Platform_SubPanel(bpy.types.Panel):
         layout = self.layout
         scene = context.scene
 
-        if scene.helios_root == "" or scene.scannerStgs_name == "":
+        if bpy.app.version[0] >= 5:     # Blender version is 5
+            current_scannerStgs_name = getattr(scene, "scannerStgs_name", "")
+        else:
+            current_scannerStgs_name = scene.get("scannerStgs_name", "")
+
+        if scene.helios_root == "" or current_scannerStgs_name == "":
             layout.label(text="")
             return
 
@@ -181,7 +187,12 @@ class HELIOS_Survey_SubPanel(bpy.types.Panel):
         layout = self.layout
         scene = context.scene
 
-        if scene.helios_root == "" or scene.scannerStgs_name == "" or scene.helios_platform_type is None:
+        if bpy.app.version[0] >= 5:     # Blender version is 5
+            current_scannerStgs_name = getattr(scene, "scannerStgs_name", "")
+        else:
+            current_scannerStgs_name = scene.get("scannerStgs_name", "")
+            
+        if scene.helios_root == "" or scene.helios_platform_type is None or current_scannerStgs_name == "":
             layout.label(text="")
             return
         
@@ -206,12 +217,28 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         scene = context.scene
-        # layout.separator()
 
-
-        if scene.helios_root == "" or scene.scannerStgs_name == "" or scene.helios_platform_type is None:
+        if bpy.app.version[0] >= 5:     # Blender version is 5
+            current_scannerStgs_name = getattr(scene, "scannerStgs_name", "")
+        else:
+            current_scannerStgs_name = scene.get("scannerStgs_name", "")
+            
+        if scene.helios_root == "" or scene.helios_platform_type is None or current_scannerStgs_name == "":
             return
         
-        col = layout.column()
+        # center the label
+        layout.label(text="HELIOS++ Script")
+        col = layout.column()   
         col.scale_y = 1.5
-        col.operator(CreateHeliosScriptOperator.bl_idname, text="Create HELIOS++ Script", icon='FILE_SCRIPT')
+        row = col.row(align=True)
+        row.separator(factor=1.0)
+        row.operator(CreateHeliosScriptOperator.bl_idname, text="Create", icon='FILE_SCRIPT')
+        row.separator(factor=1.0)
+        row.operator(RunHeliosScriptOperator.bl_idname, text="Run", icon='PLAY')
+        row.separator(factor=1.0)
+        col = layout.column()
+        # Input entry for conda environment name
+        split = col.split(factor=0.35, align=True)
+        split.label(text="Conda env.:")
+        split.prop(scene, "conda_env_name", text="")
+
