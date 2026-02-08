@@ -3,6 +3,15 @@
 
 A compact Blender add-on to compose scenes and import platform trajectories for HELIOS++.
 
+### Compatibility
+**OS:** ![Linux](https://img.shields.io/badge/Linux-FCC624?logo=linux&logoColor=black)
+![Windows](https://custom-icon-badges.demolab.com/badge/Windows-0078D6?logo=windows11&logoColor=white)
+
+**Blender Versions:**
+![Blender 3.6](https://img.shields.io/badge/Blender-3.6-orange?logo=blender&logoColor=white)
+![Blender 4.4](https://img.shields.io/badge/Blender-4.4-orange?logo=blender&logoColor=white)
+![Blender 5.0](https://img.shields.io/badge/Blender-5.0-orange?logo=blender&logoColor=white)
+
 
 ## 💻 Installation
 - Clone the repository

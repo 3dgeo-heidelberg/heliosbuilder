@@ -9,8 +9,8 @@ from .ui import *
 bl_info = {
     "name": "HELIOS++ for Blender",
     "author": "William Albert",
-    "version": (0, 1),
-    "blender": (4, 4, 0),
+    "version": (0, 0, 1),
+    "blender": (3, 6, 0),
     "location": "Layout > 3D Viewport > Sidebar > HELIOS++",
     "description": "The scene composition module for the HELIOS++ Extension Suite",
     "category": "Science",
