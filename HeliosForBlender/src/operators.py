@@ -200,6 +200,7 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
             self.report({'ERROR'}, "No object imported.")
             return {'CANCELLED'}
         obj = imported_objs[0]
+        obj["platform_mode"] = scene.platform_mode
 
         if scene.platform_mode == 'TLS':
             # For tripod, set position directly from user input
@@ -372,7 +373,11 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
 
         # Check wether if all platforms have the same scanner settings
         different_scannerStgs = False
-        platform_objects = [obj for obj in context.view_layer.objects if "platform_" in obj.name.lower()]
+        platform_objects = []
+        for obj in context.view_layer.objects:
+            if "platform_" in obj.name.lower() and obj.visible_get():
+                platform_objects.append(obj)
+
         for platform_object in platform_objects:
             scanners_to_import.append(platform_object["scannerStgs_name"])
             platforms_to_import.append(platform_object["helios_platform_type"])
@@ -398,7 +403,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
         types_of_platforms_to_import = list(set(platforms_to_import))
         types_of_scanners_to_import = list(set(scanners_to_import))
         if len(types_of_platforms_to_import) != 1:
-            self.report({'ERROR'}, "ABORT: Multiple different platform types not supported.")
+            self.report({'ERROR'}, "ABORT: Multiple different platform types not supported. Toggle visibility of platforms until only one type is visible.")
             return {'CANCELLED'}
         if len(types_of_scanners_to_import) != 1:
             self.report({'ERROR'}, "ABORT: Multiple different scanner types not supported.")
@@ -417,7 +422,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 script_file.write("from helios.settings import OutputFormat, LogVerbosity\n\n")
 
                 script_file.write("# Add platform and scanner\n")
-                script_file.write("from helios.platforms import {}{}\n".format(types_of_platforms_to_import[0], ", DynamicPlatformSettings" if scene.platform_mode != "TLS" else ""))
+                script_file.write("from helios.platforms import {}{}\n".format(types_of_platforms_to_import[0], ", DynamicPlatformSettings" if platform_object["platform_mode"] != "TLS" else ""))
                 script_file.write("platform = {}()\n\n".format(types_of_platforms_to_import[0]))
                 script_file.write("from helios.scanner import {}\n".format(types_of_scanners_to_import[0]))
                 script_file.write("scanner = {}()\n".format(types_of_scanners_to_import[0]))
@@ -449,7 +454,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                         script_file.write("    beam_divergence_angle={:.5f} * helios.units.rad\n".format(platform_object["scannerStgs_beam_divergence_angle"]))
                         script_file.write(")\n\n")
 
-                    if scene.platform_mode != "TLS":
+                    if platform_object["platform_mode"] != "TLS":
                         list_waypoints = [list(p) for p in platform_object["waypoints"]]
                         script_file.write("waypoints = {}\n".format(list_waypoints))
                         script_file.write("for x, y, z in waypoints:\n")
