@@ -37,7 +37,7 @@ class HELIOS_Scene_SubPanel(bpy.types.Panel):
 
     def draw(self, context):
         layout = self.layout
-        layout.operator(ImportSceneOperator.bl_idname, text="Import HELIOS++ from XML", icon='FILE_FOLDER')
+        layout.operator(ImportSceneOperator.bl_idname, text="Import scene from XML", icon='FILE_FOLDER')
 
 class HELIOS_Scanner_SubPanel(bpy.types.Panel):
     bl_label = "Scanner Configuration"  # This text appears next to the arrow

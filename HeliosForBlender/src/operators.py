@@ -66,7 +66,9 @@ class ImportSceneOperator(bpy.types.Operator, ImportHelper):
                 obj_path = None
                 scale = 1.0
                 offset = [0.0, 0.0, 0.0]
-                rotation = [0.0, 0.0, 0.0]  # Euler angles in degrees
+                rotation = [None, None, None]  # Euler angles in degrees
+                up_axis = 'Z'
+                forward_axis = 'Y'
 
                 for filter_elem in part.findall("filter"):
                     ftype = filter_elem.get("type")
@@ -74,6 +76,8 @@ class ImportSceneOperator(bpy.types.Operator, ImportHelper):
                         for param in filter_elem.findall("param"):
                             if param.get("key") == "filepath":
                                 obj_path = param.get("value")
+                            if param.get("key") == "up":
+                                up_axis = param.get("value").upper()
                     elif ftype == "scale":
                         for param in filter_elem.findall("param"):
                             if param.get("key") == "scale":
@@ -105,9 +109,10 @@ class ImportSceneOperator(bpy.types.Operator, ImportHelper):
 
                     # Import the OBJ file
                     if int(bpy.app.version_string[0]) > 3:
-                        bpy.ops.wm.obj_import(filepath=abs_obj_path)
+                        print(up_axis, abs_obj_path)
+                        bpy.ops.wm.obj_import(filepath=abs_obj_path, up_axis=up_axis, forward_axis=forward_axis)
                     else:
-                        bpy.ops.import_scene.obj(filepath=abs_obj_path)
+                        bpy.ops.import_scene.obj(filepath=abs_obj_path, axis_up=up_axis, axis_forward=forward_axis)
 
                     imported_objs = [obj for obj in context.selected_objects]
 
@@ -115,7 +120,13 @@ class ImportSceneOperator(bpy.types.Operator, ImportHelper):
                         obj.scale = (scale, scale, scale)
                         obj.location = offset
                         # Convert rotation from degrees to radians
-                        obj.rotation_euler = [math.radians(a) for a in rotation]
+                        if rotation != [None, None, None]:
+                            # Add the rotation to the existing rotation of the object
+                            r = [obj.rotation_euler.x, obj.rotation_euler.y, obj.rotation_euler.z]
+                            for i in range(3):
+                                if rotation[i] is not None:
+                                    r[i] += math.radians(rotation[i])
+                            obj.rotation_euler = r
 
             self.report({'INFO'}, f"Scene imported from {self.filepath}")
             return {'FINISHED'}
@@ -465,9 +476,9 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
             self.report({'INFO'}, f"HELIOS++ script created at: {scene.script_path}")
 
             if int(bpy.app.version_string[0]) > 3:
-                bpy.ops.wm.obj_export(filepath=scene_obj_path, export_selected_objects=True, up_axis='Z', export_triangulated_mesh=True)
+                bpy.ops.wm.obj_export(filepath=scene_obj_path, export_selected_objects=True, export_triangulated_mesh=True)
             else:
-                bpy.ops.export_scene.obj(filepath=scene_obj_path, use_selection=True, axis_up='Z', use_triangles=True)
+                bpy.ops.export_scene.obj(filepath=scene_obj_path, use_selection=True, use_triangles=True)
             return {'FINISHED'}
         except Exception as e:
             self.report({'ERROR'}, str(e))
