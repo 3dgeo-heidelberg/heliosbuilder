@@ -5,20 +5,27 @@
 
 In a compact Blender add-on, create your own scene and generate survey scripts compatible with the [HELIOS++](https://github.com/3dgeo-heidelberg/helios) API.
 
-## 💻 Installation
-- Clone the repository
+## 💻 Installation of HeliosForBlender
+1. Clone the repository
 ```bash
-git clone https://github.com/wialb/helios4blender.git
+git clone https://github.com/wialb/HeliosExtensionSuite.git
+cd HeliosExtensionSuite
 ```
-- Copy platform OBJ assets to HELIOS++ root
+2. Copy platform OBJ assets to HELIOS++ root and prepare the zipped add-on file
 ```bash
 # Linux
-cp -r platforms_obj </path/to/your/HELIOS++/root/>
-# Windows
-copy platforms_obj <\path\to\your\HELIOS++\root\>
+cp -r HeliosForBlender/platforms_obj </path/to/your/HELIOS++/root/>
+cd HeliosForBlender/src && zip ../HeliosForBlender.zip *
 ```
-- Install and enable the add-on via Blender Preferences → Add-ons → Install.
-- The panel appears in the 3D Viewport Sidebar under "HELIOS++"      
+```bash
+# Windows
+xcopy "HeliosForBlender\platforms_obj" "<\path\to\your\HELIOS++\root\>"
+cd HeliosForBlender\src && tar -a -c -f ..\HeliosForBlender.zip *
+```
+3. Install and enable the add-on:
+    - In Blender, Edit → Preferences → Add-ons → Top-right arrow → Install from Disk...
+    - Select the `HeliosForBlender.zip` file
+4. The panel will appear in the 3D Viewport Sidebar under the name "HELIOS++"      
     - Press `n` in the Blender 3D Viewport to toggle the sidebar.
 
 ## 🗂️ Compatibility & Requirements
