@@ -168,6 +168,8 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
         if not helios_root:
             self.report({'ERROR'}, "Select a HELIOS++ root folder first.")
             return {'CANCELLED'}
+        up_axis = 'Z'
+        forward_axis = 'Y'
         
         platforms_folder = os.path.join(helios_root, "platforms_obj/")
 
@@ -191,9 +193,9 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
         
         # Import the platform
         if int(bpy.app.version_string[0]) > 3:
-            bpy.ops.wm.obj_import(filepath=platform_path, up_axis='Z', forward_axis='Y')
+            bpy.ops.wm.obj_import(filepath=platform_path, up_axis=up_axis, forward_axis=forward_axis)
         else:
-            bpy.ops.import_scene.obj(filepath=platform_path, axis_up='Z', axis_forward='Y')
+            bpy.ops.import_scene.obj(filepath=platform_path, axis_up=up_axis, axis_forward=forward_axis)
         
         imported_objs = [obj for obj in context.selected_objects]
         if not imported_objs:
@@ -442,13 +444,21 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                     if enum == 0 or different_scannerStgs:
                         script_file.write("scanner_settings = helios.ScannerSettings(\n")
                         script_file.write("    pulse_frequency={},\n".format(platform_object["scannerStgs_pulse_freq"]))
-                        script_file.write("    scan_frequency={},\n".format(platform_object["scannerStgs_scan_freq"]))
                         script_file.write("    scan_angle={:.3f} * helios.units.deg,\n".format(platform_object["scannerStgs_scan_angle"]))
                         if platform_object["scannerStgs_min_vertical_angle"] != -1:
                             script_file.write("    min_vertical_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_min_vertical_angle"]))
                         if platform_object["scannerStgs_max_vertical_angle"] != -1:
                             script_file.write("    max_vertical_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_max_vertical_angle"]))
-                        script_file.write("    head_rotation={:.3f},    # °/s\n".format(platform_object["scannerStgs_head_rotation"]))
+                            
+                        if platform_object["scannerStgs_vertical_res"] != 0:
+                            script_file.write("    vertical_resolution={:.5f} * helios.units.deg,\n".format(platform_object["scannerStgs_vertical_res"]))
+                        else:
+                            script_file.write("    scan_frequency={},\n".format(platform_object["scannerStgs_scan_freq"]))
+
+                        if platform_object["scannerStgs_horizontal_res"] != 0:
+                            script_file.write("    horizontal_resolution={:.5f} * helios.units.deg,\n".format(platform_object["scannerStgs_horizontal_res"]))
+                        else:
+                            script_file.write("    head_rotation={:.3f},    # °/s\n".format(platform_object["scannerStgs_head_rotation"]))
                         script_file.write("    rotation_start_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_rotation_start_angle"]))
                         script_file.write("    rotation_stop_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_rotation_stop_angle"]))
                         script_file.write("    beam_divergence_angle={:.5f} * helios.units.rad\n".format(platform_object["scannerStgs_beam_divergence_angle"]))
