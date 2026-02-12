@@ -1,5 +1,6 @@
 import xml.etree.ElementTree as ET
 import os
+import platform
 import bpy
 import csv
 import math
@@ -521,8 +522,8 @@ class RunHeliosScriptOperator(bpy.types.Operator):
             self.report({'ERROR'}, "Create a HELIOS++ script first.")
             return {'CANCELLED'}
 
-        # If no Conda Env, force the user to see the Dialog
-        if scene.conda_env_name == "":
+        # If no env, force the user to see the Dialog
+        if scene.env_name == "":
             # invoke_props_dialog calls draw(), then waits for 'OK' to call execute()
             return context.window_manager.invoke_props_dialog(self, width=400)
         
@@ -532,7 +533,7 @@ class RunHeliosScriptOperator(bpy.types.Operator):
     # 2. This defines what is inside the popup
     def draw(self, context):
         layout = self.layout
-        layout.label(text="No conda environment specified!", icon='ERROR')
+        layout.label(text="No environment specified!", icon='ERROR')
         layout.label(text="Attempts to run with default system Python.")
         layout.label(text="Are you sure?")
 
@@ -544,17 +545,29 @@ class RunHeliosScriptOperator(bpy.types.Operator):
                 # Split long text into multiple lines so it fits
                 for line in message.split('\n'):
                     layout.label(text=line)
-
             bpy.context.window_manager.popup_menu(draw, title=title, icon=icon)
+
         scene = context.scene
-        
+        is_windows = platform.system() == "Windows"
         # Build the command
-        if scene.conda_env_name == "":
+        # check of scene.env_name is a path
+        if os.path.isfile(scene.env_name.replace("'", "").replace('"', '')):
+            cmd = f"cd \"{scene.helios_root}\" && \"{scene.env_name}\" \"{scene.script_path}\""
+        elif scene.env_manager in ["conda", "mamba"]:
+            cmd = f"cd \"{scene.helios_root}\" && {scene.env_manager} run -n {scene.env_name} python \"{scene.script_path}\""
+        elif scene.env_manager == "venv":
+            if is_windows:
+                venv_bin = "Scripts"
+            else:
+                venv_bin = "bin"
+
+            python_exe = os.path.join(scene.helios_root, scene.env_name, venv_bin, "python")
+            cmd = f"cd \"{scene.helios_root}\" && \"{python_exe}\" \"{scene.script_path}\""
+
+        elif scene.env_name == "" or scene.env_manager == "SYSTEM":
             cmd = f"cd \"{scene.helios_root}\" && python \"{scene.script_path}\""
-        else:
-            cmd = f"cd \"{scene.helios_root}\" && conda run -n {scene.conda_env_name} python \"{scene.script_path}\""
-        
-        print(f"Executing: {cmd}")
+
+        print(f"Executing: {cmd}\n\n")
         
         try:
             # Change cursor to wait so user knows it's working
