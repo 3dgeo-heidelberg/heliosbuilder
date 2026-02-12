@@ -541,7 +541,7 @@ class RunHeliosScriptOperator(bpy.types.Operator):
         is_windows = platform.system() == "Windows"
         # Build the command
         # check of scene.env_name is a path
-        if os.path.isfile(scene.env_name.strip('"')):
+        if os.path.isfile(scene.env_name.replace("'", "").replace('"', '')):
             cmd = f"cd \"{scene.helios_root}\" && \"{scene.env_name}\" \"{scene.script_path}\""
         elif scene.env_manager in ["conda", "mamba"]:
             cmd = f"cd \"{scene.helios_root}\" && {scene.env_manager} run -n {scene.env_name} python \"{scene.script_path}\""
@@ -556,8 +556,7 @@ class RunHeliosScriptOperator(bpy.types.Operator):
 
         elif scene.env_name == "" or scene.env_manager == "SYSTEM":
             cmd = f"cd \"{scene.helios_root}\" && python \"{scene.script_path}\""
-        else:
-            print("DAFUW")
+
         print(f"Executing: {cmd}\n\n")
         
         try:
