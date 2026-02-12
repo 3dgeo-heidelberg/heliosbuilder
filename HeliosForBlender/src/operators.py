@@ -1,9 +1,10 @@
 import xml.etree.ElementTree as ET
 import os
-import platform
 import bpy
 import csv
 import math
+import numpy as np
+from mathutils import Vector
 from datetime import datetime
 from bpy.props import StringProperty
 from bpy_extras.io_utils import ImportHelper
@@ -169,8 +170,6 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
         if not helios_root:
             self.report({'ERROR'}, "Select a HELIOS++ root folder first.")
             return {'CANCELLED'}
-        up_axis = 'Z'
-        forward_axis = 'Y'
         
         platforms_folder = os.path.join(helios_root, "platforms_obj/")
 
@@ -194,9 +193,9 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
         
         # Import the platform
         if int(bpy.app.version_string[0]) > 3:
-            bpy.ops.wm.obj_import(filepath=platform_path, up_axis=up_axis, forward_axis=forward_axis)
+            bpy.ops.wm.obj_import(filepath=platform_path, up_axis='Z', forward_axis='Y')
         else:
-            bpy.ops.import_scene.obj(filepath=platform_path, axis_up=up_axis, axis_forward=forward_axis)
+            bpy.ops.import_scene.obj(filepath=platform_path, axis_up='Z', axis_forward='Y')
         
         imported_objs = [obj for obj in context.selected_objects]
         if not imported_objs:
@@ -282,6 +281,97 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
             ScannerSettingsToPlatformOperator.execute(self, context)
             self.report({'INFO'}, "Trajectory imported and animation created.")
             return {'FINISHED'}
+
+class SetRotationAnglesFromSelectionOperator(bpy.types.Operator):
+    """
+    Set scanner rotation start and stop angles based on selected objects.
+    Correctly handles objects crossing the 0-degree angle.
+    """
+
+    bl_idname = "wm.set_rotation_angles_from_selection"
+    bl_label = "Set Rotation Angles from Selection"
+    resolution: bpy.props.FloatProperty(default=0.05)
+
+    def execute(self, context):
+        scene = context.scene
+        
+        # 1. Validation
+        platform_objs = [obj for obj in context.selected_objects if "platform_" in obj.name.lower()]
+        if not platform_objs:
+            self.report({'ERROR'}, "Select a platform object.")
+            return {'CANCELLED'}
+        
+        platform_obj = platform_objs[0]
+        if platform_obj.name.lower().startswith("platform_tripod"):
+            origin = platform_obj.location+Vector((0, 0, 1.2)) # Tripod height offset
+        else: # TODO: check in the platform XML for the offsets and add them in the platoform properties when importing them
+            origin = platform_obj.location
+        targets = [obj for obj in context.selected_objects if obj != platform_obj and obj.type == 'MESH']
+        
+        if not targets:
+            self.report({'ERROR'}, "No target objects selected.")
+            return {'CANCELLED'}
+
+        all_coords = []
+
+        # 2. Extract all world-space Vertices
+        for obj in targets:
+            mesh = obj.data
+            # Get local coordinates
+            verts = np.zeros(len(mesh.vertices) * 3, dtype=np.float32)
+            mesh.vertices.foreach_get('co', verts)
+            verts = verts.reshape((-1, 3))
+            
+            # Convert to world space
+            matrix = np.array(obj.matrix_world)
+            # Add w-component for matrix math: 4D homogeneous coordinates (x, y, z, w)
+            homog_verts = np.c_[verts, np.ones(verts.shape[0])]
+            world_verts = homog_verts @ matrix.T
+            all_coords.append(world_verts[:, :3])
+
+        # Flatten into one large (N, 3) array
+        coords = np.vstack(all_coords)
+
+        # 3. Translate w.r.t. platform origin
+        coords -= origin
+
+        # 4. Convert to spherical/angular coordinates (vectorized)
+        # horizontal angles with counte clockwise -> 0 at +Y
+        h_angles = np.degrees(np.arctan2(-coords[:, 0], coords[:, 1])) % 360
+        
+        # vertical angles (angle from XY plane)
+        # dist_2d = sqrt(x^2 + y^2)
+        dist_2d = np.linalg.norm(coords[:, :2], axis=1)
+        v_angles = np.degrees(np.arctan2(coords[:, 2], dist_2d))
+
+        # 5. calculate horizontal range
+        h_angles.sort()
+        gaps = np.diff(h_angles)
+        wrap_gap = (360 - h_angles[-1]) + h_angles[0]
+        
+        # Find widest empty space
+        max_gap_idx = np.argmax(gaps)
+        max_gap = gaps[max_gap_idx]
+        if max(max_gap, wrap_gap) < 20: # Threshold for 360 scan
+            final_h_start, final_h_stop = 0.0, 360.0
+        elif wrap_gap > max_gap:
+            final_h_start = h_angles[0]-2                            # Add small buffer of 2 deg
+            final_h_stop = h_angles[-1]+2                            # Add small buffer of 2 deg
+        else:
+            final_h_start = h_angles[max_gap_idx + 1] - 360 -2       # Add small buffer of 2 deg
+            final_h_stop = h_angles[max_gap_idx]+2                   # Add small buffer of 2 deg
+
+        final_v_min = np.min(v_angles)-2                             # Add small buffer of 2 deg
+        final_v_max = np.max(v_angles)+2                             # Add small buffer of 2 deg
+
+        # Apply
+        scene.scannerStgs_rotation_start_angle = final_h_start
+        scene.scannerStgs_rotation_stop_angle = final_h_stop
+        scene.scannerStgs_min_vertical_angle = final_v_min
+        scene.scannerStgs_max_vertical_angle = final_v_max
+        
+        self.report({'INFO'}, f"Rotation angles set: Start={final_h_start:.2f}°, Stop={final_h_stop:.2f}°")
+        return {'FINISHED'}
 
 class ScannerSettingsToPlatformOperator(bpy.types.Operator):
     """
@@ -445,21 +535,13 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                     if enum == 0 or different_scannerStgs:
                         script_file.write("scanner_settings = helios.ScannerSettings(\n")
                         script_file.write("    pulse_frequency={},\n".format(platform_object["scannerStgs_pulse_freq"]))
+                        script_file.write("    scan_frequency={},\n".format(platform_object["scannerStgs_scan_freq"]))
                         script_file.write("    scan_angle={:.3f} * helios.units.deg,\n".format(platform_object["scannerStgs_scan_angle"]))
                         if platform_object["scannerStgs_min_vertical_angle"] != -1:
                             script_file.write("    min_vertical_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_min_vertical_angle"]))
                         if platform_object["scannerStgs_max_vertical_angle"] != -1:
                             script_file.write("    max_vertical_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_max_vertical_angle"]))
-                            
-                        if platform_object["scannerStgs_vertical_res"] != 0:
-                            script_file.write("    vertical_resolution={:.5f} * helios.units.deg,\n".format(platform_object["scannerStgs_vertical_res"]))
-                        else:
-                            script_file.write("    scan_frequency={},\n".format(platform_object["scannerStgs_scan_freq"]))
-
-                        if platform_object["scannerStgs_horizontal_res"] != 0:
-                            script_file.write("    horizontal_resolution={:.5f} * helios.units.deg,\n".format(platform_object["scannerStgs_horizontal_res"]))
-                        else:
-                            script_file.write("    head_rotation={:.3f},    # °/s\n".format(platform_object["scannerStgs_head_rotation"]))
+                        script_file.write("    head_rotation={:.3f},    # °/s\n".format(platform_object["scannerStgs_head_rotation"]))
                         script_file.write("    rotation_start_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_rotation_start_angle"]))
                         script_file.write("    rotation_stop_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_rotation_stop_angle"]))
                         script_file.write("    beam_divergence_angle={:.5f} * helios.units.rad\n".format(platform_object["scannerStgs_beam_divergence_angle"]))
@@ -522,8 +604,8 @@ class RunHeliosScriptOperator(bpy.types.Operator):
             self.report({'ERROR'}, "Create a HELIOS++ script first.")
             return {'CANCELLED'}
 
-        # If no env, force the user to see the Dialog
-        if scene.env_name == "":
+        # If no Conda Env, force the user to see the Dialog
+        if scene.conda_env_name == "":
             # invoke_props_dialog calls draw(), then waits for 'OK' to call execute()
             return context.window_manager.invoke_props_dialog(self, width=400)
         
@@ -533,7 +615,7 @@ class RunHeliosScriptOperator(bpy.types.Operator):
     # 2. This defines what is inside the popup
     def draw(self, context):
         layout = self.layout
-        layout.label(text="No environment specified!", icon='ERROR')
+        layout.label(text="No conda environment specified!", icon='ERROR')
         layout.label(text="Attempts to run with default system Python.")
         layout.label(text="Are you sure?")
 
@@ -545,29 +627,17 @@ class RunHeliosScriptOperator(bpy.types.Operator):
                 # Split long text into multiple lines so it fits
                 for line in message.split('\n'):
                     layout.label(text=line)
+
             bpy.context.window_manager.popup_menu(draw, title=title, icon=icon)
-
         scene = context.scene
-        is_windows = platform.system() == "Windows"
+        
         # Build the command
-        # check of scene.env_name is a path
-        if os.path.isfile(scene.env_name.replace("'", "").replace('"', '')):
-            cmd = f"cd \"{scene.helios_root}\" && \"{scene.env_name}\" \"{scene.script_path}\""
-        elif scene.env_manager in ["conda", "mamba"]:
-            cmd = f"cd \"{scene.helios_root}\" && {scene.env_manager} run -n {scene.env_name} python \"{scene.script_path}\""
-        elif scene.env_manager == "venv":
-            if is_windows:
-                venv_bin = "Scripts"
-            else:
-                venv_bin = "bin"
-
-            python_exe = os.path.join(scene.helios_root, scene.env_name, venv_bin, "python")
-            cmd = f"cd \"{scene.helios_root}\" && \"{python_exe}\" \"{scene.script_path}\""
-
-        elif scene.env_name == "" or scene.env_manager == "SYSTEM":
+        if scene.conda_env_name == "":
             cmd = f"cd \"{scene.helios_root}\" && python \"{scene.script_path}\""
-
-        print(f"Executing: {cmd}\n\n")
+        else:
+            cmd = f"cd \"{scene.helios_root}\" && conda run -n {scene.conda_env_name} python \"{scene.script_path}\""
+        
+        print(f"Executing: {cmd}")
         
         try:
             # Change cursor to wait so user knows it's working
