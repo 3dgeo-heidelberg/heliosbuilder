@@ -238,7 +238,7 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
         row.separator(factor=1.0)
         col = layout.column()
         # Input entry for conda environment name
-        split = col.split(factor=0.35, align=True)
-        split.label(text="Conda env.:")
-        split.prop(scene, "conda_env_name", text="")
+        split_left = col.split(factor=0.35, align=True)
+        split_left.prop(scene, "env_manager", text="")
+        split_left.prop(scene, "env_name", text="")
 
