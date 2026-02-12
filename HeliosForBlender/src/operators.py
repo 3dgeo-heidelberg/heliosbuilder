@@ -428,7 +428,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 script_file.write("scanner = {}()\n".format(types_of_scanners_to_import[0]))
                 
                 script_file.write("# Import scene\n")
-                script_file.write("scene_obj = helios.ScenePart.from_obj('{}')\n".format(scene_obj_path))
+                script_file.write("scene_obj = helios.ScenePart.from_obj(r'{}')\n".format(scene_obj_path))
                 script_file.write("scene = helios.StaticScene(scene_parts=[scene_obj])\n\n")
 
                 script_file.write("survey = helios.Survey(\n")
