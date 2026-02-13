@@ -73,12 +73,6 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
         left_side.prop(scene, "scannerStgs_rotation_start_angle", text="Start")
         left_side.prop(scene, "scannerStgs_rotation_stop_angle", text="Stop")
         row_split.label(text="   °")
-        # Add button to set start and stop angles automatically based on the scanner and selected objects in the scene
-        row = layout.row(align=True)
-        row.scale_y = 1.2
-        row.separator(factor=1.0)
-        row.operator(SetRotationAnglesFromSelectionOperator.bl_idname, text="Set angles from selection", icon='GRID')
-        row.separator(factor=1.0)
         col.separator()
         
         # Laser Settings Group
@@ -167,6 +161,12 @@ class HELIOS_Platform_SubPanel(bpy.types.Panel):
             row.separator(factor=1.0)
             op_text = row.operator(ImportPlatformOperator.bl_idname, text="Add tripod")
             row.separator(factor=1.0)
+            # Add button to set start and stop angles automatically based on the scanner and selected objects in the scene
+            row = layout.row(align=True)
+            row.scale_y = 1.2
+            row.separator(factor=1.0)
+            row.operator(SetRotationAnglesFromSelectionOperator.bl_idname, text="Set angles from selection", icon='GRID')
+            row.separator(factor=1.0)
             op_text.source = "STATIC"
         else:# "LINEARPATH" in scene.helios_platform_type:
             col = layout.column(align=True)
@@ -248,7 +248,7 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
         row.separator(factor=1.0)
         col = layout.column()
         # Input entry for conda environment name
-        split = col.split(factor=0.35, align=True)
-        split.label(text="Conda env.:")
-        split.prop(scene, "conda_env_name", text="")
+        split_left = col.split(factor=0.35, align=True)
+        split_left.prop(scene, "env_manager", text="")
+        split_left.prop(scene, "env_name", text="")
 
