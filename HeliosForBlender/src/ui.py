@@ -148,7 +148,7 @@ class HELIOS_Platform_SubPanel(bpy.types.Panel):
 
         layout.prop(scene, "helios_platform_type", text="Platform")
 
-        if scene.helios_platform_type == "TRIPOD":
+        if scene.helios_platform_type == "tripod":
             # add x,y,z entry fields for tripod position
             row = layout.row(align=True)
             row.prop(scene, "tripod_x", text="X")
