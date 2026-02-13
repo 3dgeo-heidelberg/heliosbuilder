@@ -12,8 +12,6 @@ from bpy_extras.io_utils import ImportHelper
 from mathutils import Euler
 import subprocess
 
-from .properties import dict_scanners, dict_platforms
-
 
 class ImportHeliosRootFolder(bpy.types.Operator, ImportHelper):
     """
@@ -179,16 +177,16 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
 
         # Get the file path of the choosen platform
         match platform_type:
-            case 'TRIPOD':
+            case 'tripod':
                 platform_path = os.path.join(platforms_folder, "platform_tripod.obj")
                 scene.platform_mode = "TLS"
-            case _ if any(x in platform_type for x in ['CAR', 'VEHICLE', 'TRACTOR', 'SIMPLE']):
+            case _ if any(x in platform_type for x in ['car', 'vehicle', 'tractor', 'simple']):
                 platform_path = os.path.join(platforms_folder, "platform_car.obj")
                 scene.platform_mode = "MLS"
-            case _ if 'COPTER' in platform_type:
+            case _ if 'copter' in platform_type:
                 platform_path = os.path.join(platforms_folder, "platform_quadcopter.obj")
                 scene.platform_mode = "ULS"
-            case 'SR22':
+            case 'sr22':
                 platform_path = os.path.join(platforms_folder, "platform_aircraft.obj")
                 scene.platform_mode = "ALS"
 
@@ -413,8 +411,9 @@ class ScannerSettingsToPlatformOperator(bpy.types.Operator):
                 obj["scannerStgs_horizontal_res"] = scene.scannerStgs_horizontal_res
                 obj["scannerStgs_beam_divergence_angle"] = scene.scannerStgs_beam_divergence_angle
 
-                obj["scannerStgs_name"] = dict_scanners[scene.scannerStgs_name.lower()]
-                obj["helios_platform_type"] = dict_platforms[scene.helios_platform_type.lower()]
+                #obj["scannerStgs_name"] = dict_scanners[scene.scannerStgs_name.lower()]
+                obj["scannerStgs_name"] = scene.scannerStgs_name
+                obj["helios_platform_type"] = scene.helios_platform_type
 
 class CreateHeliosScriptOperator(bpy.types.Operator):
     """
@@ -516,12 +515,12 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 script_file.write("# Import HELIOS++ modules\n")
                 script_file.write("import helios\n")
                 script_file.write("from helios.settings import OutputFormat, LogVerbosity\n\n")
+                script_file.write("from helios.scanner import scanner_from_name\n")
+                script_file.write("from helios.platforms import platform_from_name{}\n\n".format(", DynamicPlatformSettings" if platform_object["platform_mode"] != "TLS" else ""))
 
                 script_file.write("# Add platform and scanner\n")
-                script_file.write("from helios.platforms import {}{}\n".format(types_of_platforms_to_import[0], ", DynamicPlatformSettings" if platform_object["platform_mode"] != "TLS" else ""))
-                script_file.write("platform = {}()\n\n".format(types_of_platforms_to_import[0]))
-                script_file.write("from helios.scanner import {}\n".format(types_of_scanners_to_import[0]))
-                script_file.write("scanner = {}()\n".format(types_of_scanners_to_import[0]))
+                script_file.write("scanner = scanner_from_name(\"{}\")\n".format(types_of_scanners_to_import[0]))
+                script_file.write("platform = platform_from_name(\"{}\")\n\n".format(types_of_platforms_to_import[0]))
                 
                 script_file.write("# Import scene\n")
                 script_file.write("scene_obj = helios.ScenePart.from_obj(r'{}')\n".format(scene_obj_path))
@@ -648,17 +647,26 @@ class RunHeliosScriptOperator(bpy.types.Operator):
             # Change cursor to wait so user knows it's working
             context.window.cursor_modal_set('WAIT')
             # Run the cmd
-            result = subprocess.run(cmd, shell=True, capture_output=True, text=True)
+            # result = subprocess.run(cmd, shell=True, capture_output=True, text=True)
+            if is_windows:
+                result = subprocess.run(cmd, shell=True, capture_output=True, text=True, env=os.environ.copy())
+            else:
+                result = subprocess.run(
+                    ['/bin/bash', '-i', '-c', cmd], 
+                    capture_output=True, 
+                    text=True,
+                    env=os.environ.copy()
+                )
             
             context.window.cursor_modal_restore()
             
             if str(result.returncode) == "0":
-                summary = result.stdout.strip().split('\n')[-1]
                 self.report({'INFO'}, f"Script executed successfully")
                 print(result.stdout)
                 return {'FINISHED'}
             else:
-                self.report({'ERROR'}, f"HELIOS++ Error: {result.stderr.strip()}")
+                self.report({'ERROR'}, f"HELIOS++ Error\nRun the command in a terminal to see the full error message:\n{cmd}")
+                print(result.stderr)
                 return {'CANCELLED'}
                 
         except Exception as e:

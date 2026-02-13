@@ -27,11 +27,11 @@ def get_platform_items(self, context):
                     elif "linearpath" not in s_id.lower():
                         continue
                     # Format: (identifier, display name, description)
-                    items.append((s_id.upper().replace(" ", "_"), s_id, ""))
+                    items.append((s_id.lower().replace("-", "_"), s_id, ""))
             # sort items alphabetically
             items.sort(key=lambda x: x[1])
             # Ensure tripod is first
-            items.insert(0, (s_id_tripod.upper().replace(" ", "_"), s_id_tripod, ""))
+            items.insert(0, (s_id_tripod, s_id_tripod, ""))
         except Exception as e:
             print(f"Error parsing XML: {e}")
             
@@ -62,9 +62,9 @@ def get_scanner_items(self, context):
                 tree = ET.parse(full_path)
                 xml_root = tree.getroot()
                 for scanner in xml_root.findall("scanner"):
-                    s_id = scanner.get("id")
+                    s_name = scanner.get("name")
                     # Format: (identifier, display name, description)
-                    items.append((s_id.upper().replace(" ", "_"), s_id, ""))
+                    items.append((s_name.lower().replace(" ", "_").replace("-", "_"), s_name, ""))
                 items = sorted(items, key=lambda x: x[1])
                 all_items.extend(items)
             except Exception as e:
