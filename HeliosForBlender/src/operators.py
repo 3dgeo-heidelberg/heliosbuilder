@@ -440,7 +440,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
             return {'CANCELLED'}
 
         # Check if user selected objects for the scene
-        selected_objs = context.view_layer.objects.active
+        selected_objs = [obj for obj in bpy.context.selected_objects if obj.type == 'MESH']
         if not selected_objs:
             self.report({'ERROR'}, "No selected objects to export a scene...")
             return {'CANCELLED'}
@@ -523,8 +523,13 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 script_file.write("platform = platform_from_name(\"{}\")\n\n".format(types_of_platforms_to_import[0]))
                 
                 script_file.write("# Import scene\n")
-                script_file.write("scene_obj = helios.ScenePart.from_obj(r'{}')\n".format(scene_obj_path))
-                script_file.write("scene = helios.StaticScene(scene_parts=[scene_obj])\n\n")
+                script_file.write("scene = helios.StaticScene(scene_parts=[\n")
+                for selected_obj in selected_objs:
+                    obj_name = bpy.path.clean_name(selected_obj.name)
+                    file_path = os.path.join(export_dir, f"{obj_name}.obj")
+                    script_file.write("    helios.ScenePart.from_obj(r'{}'),\n".format(file_path))
+                script_file.write("    ]\n")
+                script_file.write(")\n\n")
 
                 script_file.write("survey = helios.Survey(\n")
                 script_file.write("    scanner=scanner,\n")
@@ -582,10 +587,40 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
 
             self.report({'INFO'}, f"HELIOS++ script created at: {scene.script_path}")
 
-            if int(bpy.app.version_string[0]) > 3:
-                bpy.ops.wm.obj_export(filepath=scene_obj_path, export_selected_objects=True, export_triangulated_mesh=True)
-            else:
-                bpy.ops.export_scene.obj(filepath=scene_obj_path, use_selection=True, use_triangles=True)
+            # Export the objects one by one
+            for obj in selected_objs:
+                bpy.ops.object.select_all(action='DESELECT')
+                obj.select_set(True)
+                bpy.context.view_layer.objects.active = obj
+
+                obj_name = bpy.path.clean_name(obj.name)
+                file_path = os.path.join(export_dir, f"{obj_name}.obj")
+
+                if int(bpy.app.version[0]) >= 3 and int(bpy.app.version[1]) >= 2:
+                    bpy.ops.wm.obj_export(
+                        filepath=file_path,
+                        export_selected_objects=True,
+                        apply_modifiers=True,
+                        export_materials=True,
+                        export_triangulated_mesh=True,
+                        up_axis='Z',
+                        forward_axis='Y'
+                    )
+                else:
+                    # Legacy exporter for Blender < 3.2
+                    bpy.ops.export_scene.obj(
+                        filepath=file_path,
+                        use_selection=True,
+                        use_mesh_modifiers=True,
+                        use_materials=True,
+                        use_triangles=True,
+                        axis_up='Z',
+                        forward_axis='Y'
+                    )
+            
+            for obj in selected_objs:
+                obj.select_set(True)
+
             return {'FINISHED'}
         except Exception as e:
             self.report({'ERROR'}, str(e))
