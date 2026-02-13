@@ -76,6 +76,7 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
         col.separator()
         
         # Laser Settings Group
+        col = layout.column(align=True)
         col.label(text="Laser properties:")
 
         row = col.row(align=True)
@@ -156,7 +157,16 @@ class HELIOS_Platform_SubPanel(bpy.types.Panel):
 
             # Just a button to execute the tripod positioning without file import
             row = layout.row(align=True)
+            row.scale_y = 1.2
+            row.separator(factor=1.0)
             op_text = row.operator(ImportPlatformOperator.bl_idname, text="Add tripod")
+            row.separator(factor=1.0)
+            # Add button to set start and stop angles automatically based on the scanner and selected objects in the scene
+            row = layout.row(align=True)
+            row.scale_y = 1.2
+            row.separator(factor=1.0)
+            row.operator(SetRotationAnglesFromSelectionOperator.bl_idname, text="Set angles from selection", icon='GRID')
+            row.separator(factor=1.0)
             op_text.source = "STATIC"
         else:# "LINEARPATH" in scene.helios_platform_type:
             col = layout.column(align=True)
@@ -228,7 +238,7 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
         
         # center the label
         layout.label(text="HELIOS++ Script")
-        col = layout.column()   
+        col = layout.column()
         col.scale_y = 1.5
         row = col.row(align=True)
         row.separator(factor=1.0)

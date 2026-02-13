@@ -24,6 +24,7 @@ def register():
     register_class(ImportSceneOperator)
     register_class(ImportPlatformOperator)
     register_class(ScannerSettingsToPlatformOperator)
+    register_class(SetRotationAnglesFromSelectionOperator)
     # Main panel registration
     register_class(HELIOSPanel)
     # Sub panel registration
@@ -111,7 +112,7 @@ def register():
         default='conda'
     )
     scene.env_name = StringProperty(name="Environment Name", default="", description="Name of the environment where HELIOS++ API is installed. Use 'System' option if you are pasting the full path to the Python executable")
-    
+
 def unregister():
     scene = bpy.types.Scene
     del scene.helios_root
@@ -143,6 +144,7 @@ def unregister():
     unregister_class(ImportHeliosRootFolder)
     unregister_class(ImportSceneOperator)
     unregister_class(ImportPlatformOperator)
+    unregister_class(SetRotationAnglesFromSelectionOperator)
     unregister_class(ScannerSettingsToPlatformOperator)
     unregister_class(CreateHeliosScriptOperator)
     unregister_class(RunHeliosScriptOperator)

@@ -4,6 +4,8 @@ import platform
 import bpy
 import csv
 import math
+import numpy as np
+from mathutils import Vector
 from datetime import datetime
 from bpy.props import StringProperty
 from bpy_extras.io_utils import ImportHelper
@@ -169,6 +171,7 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
         if not helios_root:
             self.report({'ERROR'}, "Select a HELIOS++ root folder first.")
             return {'CANCELLED'}
+        
         up_axis = 'Z'
         forward_axis = 'Y'
         
@@ -283,6 +286,96 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
             self.report({'INFO'}, "Trajectory imported and animation created.")
             return {'FINISHED'}
 
+class SetRotationAnglesFromSelectionOperator(bpy.types.Operator):
+    """
+    Set scanner rotation start and stop angles based on selected objects.
+    Correctly handles objects crossing the 0-degree angle.
+    """
+
+    bl_idname = "wm.set_rotation_angles_from_selection"
+    bl_label = "Set Rotation Angles from Selection"
+    resolution: bpy.props.FloatProperty(default=0.05)
+
+    def execute(self, context):
+        scene = context.scene
+        
+        # 1. Validation
+        platform_objs = [obj for obj in context.selected_objects if "platform_" in obj.name.lower()]
+        if not platform_objs:
+            self.report({'ERROR'}, "Select a platform object.")
+            return {'CANCELLED'}
+        
+        platform_obj = platform_objs[0]
+        if platform_obj.name.lower().startswith("platform_tripod"):
+            origin = platform_obj.location+Vector((0, 0, 1.5)) # Tripod height offset
+        else: # TODO: check in the platform XML for the offsets and add them in the platoform properties when importing them
+            origin = platform_obj.location
+        targets = [obj for obj in context.selected_objects if obj != platform_obj and obj.type == 'MESH']
+        
+        if not targets:
+            self.report({'ERROR'}, "No target objects selected.")
+            return {'CANCELLED'}
+
+        all_coords = []
+
+        # 2. Extract all world-space Vertices
+        for obj in targets:
+            mesh = obj.data
+            # Get local coordinates
+            verts = np.zeros(len(mesh.vertices) * 3, dtype=np.float32)
+            mesh.vertices.foreach_get('co', verts)
+            verts = verts.reshape((-1, 3))
+            
+            # Convert to world space
+            matrix = np.array(obj.matrix_world)
+            # Add w-component for matrix math: 4D homogeneous coordinates (x, y, z, w)
+            homog_verts = np.c_[verts, np.ones(verts.shape[0])]
+            world_verts = homog_verts @ matrix.T
+            all_coords.append(world_verts[:, :3])
+
+        # Flatten into one large (N, 3) array
+        coords = np.vstack(all_coords)
+
+        # 3. Translate w.r.t. platform origin
+        coords -= origin
+
+        # 4. Convert to spherical/angular coordinates (vectorized)
+        # horizontal angles with counte clockwise -> 0 at +Y
+        h_angles = np.degrees(np.arctan2(-coords[:, 0], coords[:, 1])) % 360
+        
+        # vertical angles (angle from XY plane)
+        # dist_2d = sqrt(x^2 + y^2)
+        dist_2d = np.linalg.norm(coords[:, :2], axis=1)
+        v_angles = np.degrees(np.arctan2(coords[:, 2], dist_2d))
+
+        # 5. calculate horizontal range
+        h_angles.sort()
+        gaps = np.diff(h_angles)
+        wrap_gap = (360 - h_angles[-1]) + h_angles[0]
+        
+        # Find widest empty space
+        max_gap_idx = np.argmax(gaps)
+        max_gap = gaps[max_gap_idx]
+        if max(max_gap, wrap_gap) < 20: # Threshold for 360 scan
+            final_h_start, final_h_stop = 0.0, 360.0
+        elif wrap_gap > max_gap:
+            final_h_start = h_angles[0]-5                            # Add small buffer of 5 deg
+            final_h_stop = h_angles[-1]+5                            # Add small buffer of 5 deg
+        else:
+            final_h_start = h_angles[max_gap_idx + 1] - 360 -5       # Add small buffer of 5 deg
+            final_h_stop = h_angles[max_gap_idx]+5                   # Add small buffer of 5 deg
+        final_v_min = np.min(v_angles)-5                             # Add small buffer of 5 deg
+        final_v_max = np.max(v_angles)+5                             # Add small buffer of 5 deg
+
+        # Apply
+        scene.scannerStgs_rotation_start_angle = final_h_start
+        scene.scannerStgs_rotation_stop_angle = final_h_stop
+        scene.scannerStgs_min_vertical_angle = final_v_min
+        scene.scannerStgs_max_vertical_angle = final_v_max
+        
+        self.report({'INFO'}, f"Rotation angles set: Start={final_h_start:.2f}°, Stop={final_h_stop:.2f}°")
+        return {'FINISHED'}
+
 class ScannerSettingsToPlatformOperator(bpy.types.Operator):
     """
     Transfer scanner settings to the selected platform object.
@@ -367,8 +460,8 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
 
         # Create the HELIOS++ script
         now = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-        os.makedirs(os.path.join(helios_root, "helioForBlender"), exist_ok=True)
-        scene.script_path = os.path.join(helios_root, "helioForBlender", f"run_survey_{now}.py")
+        os.makedirs(os.path.join(helios_root, "heliosForBlender"), exist_ok=True)
+        scene.script_path = os.path.join(helios_root, "heliosForBlender", f"run_survey_{now}.py")
 
         # Change scanner and platform names to their respective module format
         scanners_to_import = []
@@ -450,7 +543,6 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                             script_file.write("    min_vertical_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_min_vertical_angle"]))
                         if platform_object["scannerStgs_max_vertical_angle"] != -1:
                             script_file.write("    max_vertical_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_max_vertical_angle"]))
-                            
                         if platform_object["scannerStgs_vertical_res"] != 0:
                             script_file.write("    vertical_resolution={:.5f} * helios.units.deg,\n".format(platform_object["scannerStgs_vertical_res"]))
                         else:
@@ -514,7 +606,6 @@ class RunHeliosScriptOperator(bpy.types.Operator):
     bl_label = "Run HELIOS++ script"
     bl_options = {'REGISTER', 'UNDO'}
 
-    # 1. We check conditions in INVOKE, not EXECUTE
     def invoke(self, context, event):
         scene = context.scene
         
@@ -530,23 +621,7 @@ class RunHeliosScriptOperator(bpy.types.Operator):
         # If everything is fine, run immediately without popup
         return self.execute(context)
 
-    # 2. This defines what is inside the popup
-    def draw(self, context):
-        layout = self.layout
-        layout.label(text="No environment specified!", icon='ERROR')
-        layout.label(text="Attempts to run with default system Python.")
-        layout.label(text="Are you sure?")
-
-    # 3. This runs ONLY when the user clicks "OK" (or runs immediately if no popup needed)
     def execute(self, context):
-        def show_message_box(message="", title="Message", icon='INFO'):
-            def draw(self, context):
-                layout = self.layout
-                # Split long text into multiple lines so it fits
-                for line in message.split('\n'):
-                    layout.label(text=line)
-            bpy.context.window_manager.popup_menu(draw, title=title, icon=icon)
-
         scene = context.scene
         is_windows = platform.system() == "Windows"
         # Build the command
@@ -576,12 +651,14 @@ class RunHeliosScriptOperator(bpy.types.Operator):
             result = subprocess.run(cmd, shell=True, capture_output=True, text=True)
             
             context.window.cursor_modal_restore()
-
-            if result.returncode == 0:
-                self.report({'INFO'}, f"Script executed successfully. {result}")
+            
+            if str(result.returncode) == "0":
+                summary = result.stdout.strip().split('\n')[-1]
+                self.report({'INFO'}, f"Script executed successfully")
+                print(result.stdout)
                 return {'FINISHED'}
             else:
-                show_message_box(message=result.stderr.strip(), title="HELIOS++ Error", icon='ERROR')
+                self.report({'ERROR'}, f"HELIOS++ Error: {result.stderr.strip()}")
                 return {'CANCELLED'}
                 
         except Exception as e:
