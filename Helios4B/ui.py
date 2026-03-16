@@ -1,0 +1,254 @@
+import bpy
+from .operators import *
+from .utils import *
+
+class HELIOSPanel(bpy.types.Panel):
+    """
+    HELIOS++ Add-On UI Panel.
+
+    This panel provides the user interface in the 3D Viewport Sidebar for
+    selecting the HELIOS++ root folder, importing scenes, and importing
+    and animating trajectories.
+    """
+    bl_label = "HELIOS++"
+    bl_idname = "VIEW3D_PT_HELIOS"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = "HELIOS++"
+
+    bpy.types.Scene.tripod_x = bpy.props.FloatProperty(name="Tripod X", default=0.0)
+    bpy.types.Scene.tripod_y = bpy.props.FloatProperty(name="Tripod Y", default=0.0)
+    bpy.types.Scene.tripod_z = bpy.props.FloatProperty(name="Tripod Z", default=0.0)
+
+    def draw(self, context):
+        layout = self.layout
+        scene = context.scene
+
+        layout.label(text="HELIOS++ root folder")
+        layout.operator(ImportHeliosRootFolder.bl_idname, text="Select folder", icon='FILE_FOLDER')
+
+class HELIOS_Scene_SubPanel(bpy.types.Panel):
+    bl_label = "Scene Import (optional)"  # This text appears next to the arrow
+    bl_idname = "VIEW3D_PT_HELIOS_Scene"
+    bl_parent_id = "VIEW3D_PT_HELIOS"    # This creates the arrow link
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_options = {'DEFAULT_CLOSED'}     # The arrow starts closed
+
+    def draw(self, context):
+        layout = self.layout
+        layout.operator(ImportSceneOperator.bl_idname, text="Import scene from XML", icon='FILE_FOLDER')
+
+class HELIOS_Scanner_SubPanel(bpy.types.Panel):
+    bl_label = "Scanner Configuration"  # This text appears next to the arrow
+    bl_idname = "VIEW3D_PT_HELIOS_Scanner"
+    bl_parent_id = "VIEW3D_PT_HELIOS"    # This creates the arrow link
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_options = {'DEFAULT_CLOSED'}     # The arrow starts closed
+
+    def draw(self, context):
+        layout = self.layout
+        scene = context.scene
+
+        if scene.helios_root == "" or scene.helios_platform_type is None:
+            layout.label(text="")
+            return
+
+        col = layout.column(align=True)
+        # Rotation Settings Group
+        col.prop(scene, "scannerStgs_name", text="Scanner")
+        col.separator()
+        col.label(text="Rotation & angles:")
+
+        row = col.row(align=True)
+        row_split = row.split(factor=0.9, align=True)
+        left_side = row_split.row(align=True)
+        left_side.prop(scene, "scannerStgs_head_rotation", text="Head rotation")
+        row_split.label(text="°/s")
+
+        row = col.row(align=True)
+        row_split = row.split(factor=0.9, align=True)
+        left_side = row_split.row(align=True)
+        left_side.prop(scene, "scannerStgs_rotation_start_angle", text="Start")
+        left_side.prop(scene, "scannerStgs_rotation_stop_angle", text="Stop")
+        row_split.label(text="   °")
+        col.separator()
+        
+        # Laser Settings Group
+        col = layout.column(align=True)
+        col.label(text="Laser properties:")
+
+        row = col.row(align=True)
+        row_split = row.split(factor=0.9, align=True)
+        left_side = row_split.row(align=True)
+        left_side.prop(scene, "scannerStgs_pulse_freq", text="Pulse frequency")
+        row_split.label(text="Hz")
+
+        row = col.row(align=True)
+        row_split = row.split(factor=0.9, align=True)
+        left_side = row_split.row(align=True)
+        left_side.prop(scene, "scannerStgs_scan_angle", text="Scan angle")
+        row_split.label(text="   °")
+
+        row = col.row(align=True)
+        row_split = row.split(factor=0.9, align=True)
+        left_side = row_split.row(align=True)
+        left_side.prop(scene, "scannerStgs_min_vertical_angle", text="Min vertical angle")
+        row_split.label(text="   °")
+
+        row = col.row(align=True)
+        row_split = row.split(factor=0.9, align=True)
+        left_side = row_split.row(align=True)
+        left_side.prop(scene, "scannerStgs_max_vertical_angle", text="Max vertical angle")
+        row_split.label(text="   °")
+        
+        # Frequency and Resolution
+        col.separator()
+        row = col.row(align=True)
+        row_split = row.split(factor=0.9, align=True)
+        left_side = row_split.row(align=True)
+        left_side.prop(scene, "scannerStgs_scan_freq", text="Scan frequency")
+        row_split.label(text="Hz")
+        
+        row = col.row(align=True)
+        row_split = row.split(factor=0.9, align=True)
+        left_side = row_split.row(align=True)
+        left_side.prop(scene, "scannerStgs_vertical_res", text="V-Res")
+        left_side.prop(scene, "scannerStgs_horizontal_res", text="H-Res")
+        row_split.label(text="   °")
+
+        col.separator()
+        row = col.row(align=True)
+        row_split = row.split(factor=0.9, align=True)
+        left_side = row_split.row(align=True)
+        left_side.prop(scene, "scannerStgs_beam_divergence_angle", text="Beam Divergence")
+        row_split.label(text="rad")
+
+class HELIOS_Platform_SubPanel(bpy.types.Panel):
+    bl_label = "Platform Configuration"  # This text appears next to the arrow
+    bl_idname = "VIEW3D_PT_HELIOS_Platform"
+    bl_parent_id = "VIEW3D_PT_HELIOS"    # This creates the arrow link
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_options = {'DEFAULT_CLOSED'}     # The arrow starts closed
+
+    def draw(self, context):
+        layout = self.layout
+        scene = context.scene
+
+        if bpy.app.version[0] >= 5:     # Blender version is 5
+            current_scannerStgs_name = getattr(scene, "scannerStgs_name", "")
+        else:
+            current_scannerStgs_name = scene.get("scannerStgs_name", "")
+
+        if scene.helios_root == "" or current_scannerStgs_name == "":
+            layout.label(text="")
+            return
+
+        layout.prop(scene, "helios_platform_type", text="Platform")
+
+        if scene.helios_platform_type == "tripod":
+            # add x,y,z entry fields for tripod position
+            row = layout.row(align=True)
+            row.prop(scene, "tripod_x", text="X")
+            row.prop(scene, "tripod_y", text="Y")
+            row.prop(scene, "tripod_z", text="Z")
+
+            # Just a button to execute the tripod positioning without file import
+            row = layout.row(align=True)
+            row.scale_y = 1.2
+            row.separator(factor=1.0)
+            op_text = row.operator(ImportPlatformOperator.bl_idname, text="Add tripod")
+            row.separator(factor=1.0)
+            # Add button to set start and stop angles automatically based on the scanner and selected objects in the scene
+            row = layout.row(align=True)
+            row.scale_y = 1.2
+            row.separator(factor=1.0)
+            row.operator(SetRotationAnglesFromSelectionOperator.bl_idname, text="Set angles from selection", icon='GRID')
+            row.separator(factor=1.0)
+            op_text.source = "STATIC"
+        else:# "LINEARPATH" in scene.helios_platform_type:
+            col = layout.column(align=True)
+            row = col.row(align=True)
+            row_split = row.split(factor=0.9, align=True)
+            left_side = row_split.row(align=True)
+            left_side.prop(scene, "platform_speed", text="Speed")
+            row_split.label(text="m/s")
+
+            col = layout.column(align=True)
+            row = col.row(align=True)
+            row_split = row.split(factor=0.45, align=True)
+            left_side = row_split.row(align=True)
+            left_side.label(text="Input waypoints:")
+            # The button to import the trajectory file and execute the animation
+            op_file = row_split.operator(ImportPlatformOperator.bl_idname, text="File", icon='FILE_FOLDER')
+            op_file.source = "WAYPOINTS_FILE"
+
+class HELIOS_Survey_SubPanel(bpy.types.Panel):
+    bl_label = "Survey Configuration"  # This text appears next to the arrow
+    bl_idname = "VIEW3D_PT_HELIOS_Survey"
+    bl_parent_id = "VIEW3D_PT_HELIOS"    # This creates the arrow link
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_options = {'DEFAULT_CLOSED'}     # The arrow starts closed
+
+    def draw(self, context):
+        layout = self.layout
+        scene = context.scene
+
+        if bpy.app.version[0] >= 5:     # Blender version is 5
+            current_scannerStgs_name = getattr(scene, "scannerStgs_name", "")
+        else:
+            current_scannerStgs_name = scene.get("scannerStgs_name", "")
+            
+        if scene.helios_root == "" or scene.helios_platform_type is None or current_scannerStgs_name == "":
+            layout.label(text="")
+            return
+        
+        split = layout.split(factor=0.35)
+        split.label(text="Output Format:")
+        split.prop(scene, "format_dropdown", text="")
+
+        split = layout.split(factor=0.35)
+        split.label(text="Log Verbosity:")
+        split.prop(scene, "verbosity_dropdown", text="")
+
+class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
+    bl_label = "Export script"
+    bl_idname = "VIEW3D_PT_HELIOS_ExportScript"
+    bl_parent_id = "VIEW3D_PT_HELIOS"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    # HIDE_HEADER is key: it removes the arrow/label and makes it 
+    # look like it's just sitting at the bottom of the main panel.
+    bl_options = {'HIDE_HEADER'} 
+
+    def draw(self, context):
+        layout = self.layout
+        scene = context.scene
+
+        if bpy.app.version[0] >= 5:     # Blender version is 5
+            current_scannerStgs_name = getattr(scene, "scannerStgs_name", "")
+        else:
+            current_scannerStgs_name = scene.get("scannerStgs_name", "")
+            
+        if scene.helios_root == "" or scene.helios_platform_type is None or current_scannerStgs_name == "":
+            return
+        
+        # center the label
+        layout.label(text="HELIOS++ Script")
+        col = layout.column()
+        col.scale_y = 1.5
+        row = col.row(align=True)
+        row.separator(factor=1.0)
+        row.operator(CreateHeliosScriptOperator.bl_idname, text="Create", icon='FILE_SCRIPT')
+        row.separator(factor=1.0)
+        row.operator(RunHeliosScriptOperator.bl_idname, text="Run", icon='PLAY')
+        row.separator(factor=1.0)
+        col = layout.column()
+        # Input entry for conda environment name
+        split_left = col.split(factor=0.35, align=True)
+        split_left.prop(scene, "env_manager", text="")
+        split_left.prop(scene, "env_name", text="")
+
