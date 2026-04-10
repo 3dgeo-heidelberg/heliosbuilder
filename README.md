@@ -15,7 +15,7 @@ cd HeliosExtensionSuite
 ```bash
 # Linux
 cp -r HeliosForBlender/platforms_obj </path/to/your/HELIOS++/root/>
-cd HeliosForBlender/src && zip ../HeliosForBlender.zip *
+cd HeliosForBlender/src && zip HeliosForBlender.zip src/*
 ```
 ```bash
 # Windows
