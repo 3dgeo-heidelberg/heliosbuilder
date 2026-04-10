@@ -173,7 +173,7 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
         up_axis = 'Z'
         forward_axis = 'Y'
         
-        platforms_folder = os.path.join(helios_root, "platforms_obj/")
+        platforms_folder = os.path.join(helios_root, "platforms_obj")
 
         # Get the file path of the choosen platform
         match platform_type:
