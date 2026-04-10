@@ -6,6 +6,52 @@ import csv
 import numpy as np
 
 
+############ From HELIOS++ API scanner.py file
+#
+# Predefined scanners
+#
+
+SCANNER_REGISTRY: dict[str, tuple[str, str]] = {
+    # ALS Scanners
+    "leica_als50": ("data/scanners_als.xml", "leica_als50"),
+    "leica_als50_ii": ("data/scanners_als.xml", "leica_als50-ii"),
+    "optech_2033": ("data/scanners_als.xml", "optech_2033"),
+    "optech_3100": ("data/scanners_als.xml", "optech_3100"),
+    "optech_galaxy": ("data/scanners_als.xml", "optech_galaxy"),
+    "riegl_lms_q560": ("data/scanners_als.xml", "riegl_lms-q560"),
+    "riegl_lms_q780": ("data/scanners_als.xml", "riegl_lms-q780"),
+    "riegl_vq_780i": ("data/scanners_als.xml", "riegl_vq_780i"),
+    "riegl_vux_1uav": ("data/scanners_als.xml", "riegl_vux-1uav"),
+    "riegl_vux_1uav22": ("data/scanners_als.xml", "riegl_vux-1uav22"),
+    "riegl_vux_1ha22": ("data/scanners_als.xml", "riegl_vux-1ha22"),
+    "riegl_vq_880g": ("data/scanners_als.xml", "riegl_vq-880g"),
+    "riegl_vq_1560i": ("data/scanners_als.xml", "riegl_vq-1560i"),
+    "livox_mid70": ("data/scanners_als.xml", "livox_mid-70"),
+    "livox_mid100": ("data/scanners_als.xml", "livox-mid-100"),
+    "livox_mid100a": ("data/scanners_als.xml", "livox-mid-100a"),
+    "livox_mid100b": ("data/scanners_als.xml", "livox-mid-100b"),
+    "livox_mid100c": ("data/scanners_als.xml", "livox-mid-100c"),
+    "livox_mid100c": ("data/scanners_als.xml", "livox-mid-100c"),
+    "dji_zenmuse_l2_repetitive": ("data/scanners_als.xml", "dji-zenmuse-l2-repetitive"),
+    "dji_zenmuse_l2_non_repetitive": (
+        "data/scanners_als.xml",
+        "dji-zenmuse-l2-non-repetitive",
+    ),
+    # TLS Scanners
+    "riegl_vz_400": ("data/scanners_tls.xml", "riegl_vz400"),
+    "riegl_vz_1000": ("data/scanners_tls.xml", "riegl_vz1000"),
+    "riegl_vz_2000i": ("data/scanners_tls.xml", "riegl_vz2000i"),
+    "riegl_vz_600i": ("data/scanners_tls.xml", "riegl_vz600i"),
+    "riegl_vq_450": ("data/scanners_tls.xml", "riegl_vq-450"),
+    "livox_mid40": ("data/scanners_tls.xml", "livox_mid-40"),
+    "livox_mid70_tls": ("data/scanners_tls.xml", "livox_mid-70"),
+    "vlp16": ("data/scanners_tls.xml", "vlp16"),
+    "velodyne_hdl_64e": ("data/scanners_tls.xml", "velodyne_hdl-64e"),
+    "tractor_scanner": ("data/scanners_tls.xml", "tractorscanner"),
+    "pano_scanner": ("data/scanners_tls.xml", "panoscanner"),
+}
+############
+
 def get_platform_items(self, context):
     """Callback to dynamically populate the scanner dropdown."""
     items = []
@@ -49,29 +95,28 @@ def get_scanner_items(self, context):
     if not root_path:
         return [('NONE', "Select root first", "")]
 
-    paths_to_scanners = {"TLS/MLS":"python/helios/data/scanners_tls.xml",
-                         "ALS":"python/helios/data/scanners_als.xml"}
     # Determine which XML to use based on platform type and make an header for the two types
     all_items = []
-    for type_of_scanner in paths_to_scanners:
-        items = []
-        all_items.extend([("", type_of_scanner, "")])
-        full_path = os.path.join(bpy.path.abspath(root_path), paths_to_scanners[type_of_scanner])
-        if os.path.exists(full_path):
-            try:
-                tree = ET.parse(full_path)
-                xml_root = tree.getroot()
-                for scanner in xml_root.findall("scanner"):
-                    s_name = scanner.get("name")
-                    # Format: (identifier, display name, description)
-                    items.append((s_name.lower().replace(" ", "_").replace("-", "_"), s_name, ""))
-                items = sorted(items, key=lambda x: x[1])
-                all_items.extend(items)
-            except Exception as e:
-                print(f"Error parsing XML: {e}")
-            
-    if not all_items:
-        all_items = [('NONE', "No Scanners Found", "")]
+    als_items = []
+    tls_items = []
+    for enum, scanner in enumerate(SCANNER_REGISTRY):
+        print(list(SCANNER_REGISTRY.values())[enum][0])
+        if "als" in list(SCANNER_REGISTRY.values())[enum][0]:
+            if als_items == []:
+                als_items.extend([("", "ALS Scanners", "")])
+            else:
+                # Format: (identifier, display name, description)
+                als_items.append((scanner, scanner, ""))
+
+        elif "tls" in list(SCANNER_REGISTRY.values())[enum][0]:
+            if tls_items == []:
+                tls_items.extend([("", "TLS/MLS Scanners", "")])
+            else:
+                # Format: (identifier, display name, description)
+                tls_items.append((scanner, scanner, ""))
+                
+    all_items.extend(als_items)
+    all_items.extend(tls_items)
     
     return all_items
 

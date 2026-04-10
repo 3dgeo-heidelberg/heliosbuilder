@@ -596,7 +596,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 obj_name = bpy.path.clean_name(obj.name)
                 file_path = os.path.join(export_dir, f"{obj_name}.obj")
 
-                if int(bpy.app.version[0]) >= 3 and int(bpy.app.version[1]) >= 2:
+                if (int(bpy.app.version[0]) > 3) or (int(bpy.app.version[0]) == 3 and int(bpy.app.version[1]) >= 2):
                     bpy.ops.wm.obj_export(
                         filepath=file_path,
                         export_selected_objects=True,
