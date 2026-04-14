@@ -15,11 +15,11 @@ cd HeliosExtensionSuite
 ```bash
 # Linux
 cp -r HeliosForBlender/platforms_obj </path/to/your/HELIOS++/root/>
-cd HeliosForBlender/src && zip ../HeliosForBlender.zip *
+cd HeliosForBlender/src && zip HeliosForBlender.zip src/*
 ```
 ```bash
 # Windows
-xcopy "HeliosForBlender\platforms_obj" "<\path\to\your\HELIOS++\root\>"
+xcopy /e /s HeliosForBlender\platforms_obj "<\path\to\your\HELIOS++\root\>"
 cd HeliosForBlender\src && tar -a -c -f ..\HeliosForBlender.zip *
 ```
 3. Install and enable the add-on:
