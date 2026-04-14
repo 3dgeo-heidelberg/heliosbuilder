@@ -271,11 +271,15 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
                     x0, y0, z0 = x1, y1, z1
                     last_frame = int(current_frame)
             
-            # Set all keyframe interpolation to linear
-            if obj.animation_data:
-                for fcurve in obj.animation_data.action.fcurves:
-                    for kf in fcurve.keyframe_points:
-                        kf.interpolation = 'LINEAR'
+            # Set all keyframe interpolations to linear
+            try:
+                if obj.animation_data and obj.animation_data.action:
+                    for fcurve in obj.animation_data.action.fcurves:
+                        for kf in fcurve.keyframe_points:
+                            kf.interpolation = 'LINEAR'
+            except Exception as e:
+                print("Could not set interpolation to linear")
+                print("Continuing, but animation might not be perfectly smooth between waypoints.")
 
             # Set final Blender playback frame to the last animation frame
             scene.frame_end = last_frame
