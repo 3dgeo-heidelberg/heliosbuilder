@@ -1,6 +1,5 @@
 import xml.etree.ElementTree as ET
 import os
-import platform
 import bpy
 import csv
 import math
@@ -9,8 +8,6 @@ from mathutils import Vector
 from datetime import datetime
 from bpy.props import StringProperty
 from bpy_extras.io_utils import ImportHelper
-from mathutils import Euler
-import subprocess
 
 
 class ImportHeliosRootFolder(bpy.types.Operator, ImportHelper):
@@ -434,7 +431,6 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
     bl_label = "Create HELIOS++ script"
 
     def execute(self, context):
-        layout = self.layout
         scene = context.scene
         helios_root = context.scene.helios_root
 
@@ -628,87 +624,4 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
             return {'FINISHED'}
         except Exception as e:
             self.report({'ERROR'}, str(e))
-            return {'CANCELLED'}
-        
-
-class RunHeliosScriptOperator(bpy.types.Operator):
-    """
-    Run a HELIOS++ Python script from the add-on.
-
-    This operator allows you to select and execute a HELIOS++ Python script
-    directly from Blender. The script should be located in the HELIOS++ root
-    folder and will be executed using the system's default Python interpreter.
-    """
-
-    bl_idname = "wm.run_helios_script"
-    bl_label = "Run HELIOS++ script"
-    bl_options = {'REGISTER', 'UNDO'}
-
-    def invoke(self, context, event):
-        scene = context.scene
-        
-        if not scene.script_path:
-            self.report({'ERROR'}, "Create a HELIOS++ script first.")
-            return {'CANCELLED'}
-
-        # If no env, force the user to see the Dialog
-        if scene.env_name == "":
-            # invoke_props_dialog calls draw(), then waits for 'OK' to call execute()
-            return context.window_manager.invoke_props_dialog(self, width=400)
-        
-        # If everything is fine, run immediately without popup
-        return self.execute(context)
-
-    def execute(self, context):
-        scene = context.scene
-        is_windows = platform.system() == "Windows"
-        # Build the command
-        # check of scene.env_name is a path
-        if os.path.isfile(scene.env_name.replace("'", "").replace('"', '')):
-            cmd = f"cd \"{scene.helios_root}\" && \"{scene.env_name}\" \"{scene.script_path}\""
-        elif scene.env_manager in ["conda", "mamba"]:
-            cmd = f"cd \"{scene.helios_root}\" && {scene.env_manager} run -n {scene.env_name} python \"{scene.script_path}\""
-        elif scene.env_manager == "venv":
-            if is_windows:
-                venv_bin = "Scripts"
-            else:
-                venv_bin = "bin"
-
-            python_exe = os.path.join(scene.helios_root, scene.env_name, venv_bin, "python")
-            cmd = f"cd \"{scene.helios_root}\" && \"{python_exe}\" \"{scene.script_path}\""
-
-        elif scene.env_name == "" or scene.env_manager == "SYSTEM":
-            cmd = f"cd \"{scene.helios_root}\" && python \"{scene.script_path}\""
-
-        print(f"Executing: {cmd}\n\n")
-        
-        try:
-            # Change cursor to wait so user knows it's working
-            context.window.cursor_modal_set('WAIT')
-            # Run the cmd
-            # result = subprocess.run(cmd, shell=True, capture_output=True, text=True)
-            if is_windows:
-                result = subprocess.run(cmd, shell=True, capture_output=True, text=True, env=os.environ.copy())
-            else:
-                result = subprocess.run(
-                    ['/bin/bash', '-i', '-c', cmd], 
-                    capture_output=True, 
-                    text=True,
-                    env=os.environ.copy()
-                )
-            
-            context.window.cursor_modal_restore()
-            
-            if str(result.returncode) == "0":
-                self.report({'INFO'}, f"Script executed successfully")
-                print(result.stdout)
-                return {'FINISHED'}
-            else:
-                self.report({'ERROR'}, f"HELIOS++ Error\nRun the command in a terminal to see the full error message:\n{cmd}")
-                print(result.stderr)
-                return {'CANCELLED'}
-                
-        except Exception as e:
-            context.window.cursor_modal_restore()
-            self.report({'ERROR'}, f"Error: {e}")
             return {'CANCELLED'}
