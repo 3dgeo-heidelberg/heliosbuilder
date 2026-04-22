@@ -712,9 +712,23 @@ def get_conda_env_python(env_name):
     return None
 
 
+def get_optional_scene_string(scene, attribute_name):
+    """Return a stripped scene string property when it exists."""
+    value = getattr(scene, attribute_name, "")
+    if not isinstance(value, str):
+        return ""
+    return value.strip().strip("\"'")
+
+
 def get_python_command_candidates(scene):
-    """Return python commands that may provide access to the HELIOS package."""
-    env_name = scene.env_name.strip().strip("\"'")
+    """Return Python commands that may provide access to the HELIOS package.
+
+    The add-on no longer exposes environment settings in the UI, so this
+    resolver prefers automatic discovery and only consults optional scene
+    properties when they still exist in an older file/session.
+    """
+    env_name = get_optional_scene_string(scene, "env_name")
+    env_manager = get_optional_scene_string(scene, "env_manager").lower()
     target_env_name = env_name or "helios-dev"
     candidates = []
     seen = set()
@@ -731,20 +745,24 @@ def get_python_command_candidates(scene):
 
     if env_name and os.path.isfile(env_name):
         add_candidate([env_name])
-        return candidates
-
-    if scene.env_manager in {"conda", "mamba"}:
-        conda_python = get_conda_env_python(target_env_name)
-        if conda_python:
-            add_candidate([conda_python])
-
-        for executable in get_conda_executable_candidates(scene.env_manager):
-            add_candidate([executable, "run", "-n", target_env_name, "python"])
-    elif scene.env_manager == "venv" and env_name:
+    elif env_name and os.path.isdir(env_name):
+        python_exe = get_python_executable_from_env_dir(env_name)
+        if python_exe:
+            add_candidate([python_exe])
+    elif env_manager == "venv" and env_name:
         venv_dir = os.path.join(scene.helios_root, env_name)
         python_exe = get_python_executable_from_env_dir(venv_dir)
         if python_exe:
             add_candidate([python_exe])
+
+    conda_python = get_conda_env_python(target_env_name)
+    if conda_python:
+        add_candidate([conda_python])
+
+    managers_to_try = [env_manager] if env_manager in {"conda", "mamba"} else ["conda", "mamba"]
+    for manager in managers_to_try:
+        for executable in get_conda_executable_candidates(manager):
+            add_candidate([executable, "run", "-n", target_env_name, "python"])
 
     add_candidate(["python"])
     return candidates
