@@ -1,9 +1,151 @@
 import os
+import math
 import bpy
 import xml.etree.ElementTree as ET
 import json
 import csv
 import numpy as np
+import re
+import shutil
+import subprocess
+from mathutils import Vector
+
+
+SCENE_PART_LOADERS = {"objloader", "geotiffloader", "xyzloader", "detailedvoxels"}
+NON_OBJ_SCENE_PART_LOADERS = SCENE_PART_LOADERS - {"objloader"}
+MAX_TERRAIN_PREVIEW_DIMENSION = 256
+MAX_VOXEL_PREVIEW_CELLS = 30000
+SCENE_PREVIEW_RECENTER_THRESHOLD = 10000.0
+
+_BBOX_QUERY_SCRIPT = """
+import json
+import sys
+from helios.scene import ScenePart
+
+
+def as_bool(value):
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+payload = json.loads(sys.argv[1])
+loader_type = payload["loader_type"]
+asset_path = payload["asset_path"]
+params = payload["params"]
+
+if loader_type == "geotiffloader":
+    scene_part = ScenePart.from_tiff(asset_path)
+elif loader_type == "xyzloader":
+    scene_part = ScenePart.from_xyz(
+        asset_path,
+        voxel_size=float(params.get("voxelSize", 1.0)),
+        separator=params.get("separator") or None,
+        estimate_normals=as_bool(params.get("estimateNormals", False)),
+        snap_neighbor_normal=as_bool(params.get("snapNeighborNormal", False)),
+    )
+elif loader_type == "detailedvoxels":
+    intersection_argument = params.get("intersectionArgument")
+    scene_part = ScenePart.from_vox(
+        asset_path,
+        intersection_mode=params.get("intersectionMode", "transmittive"),
+        intersection_argument=float(intersection_argument) if intersection_argument else None,
+        random_shift=as_bool(params.get("randomShift", False)),
+        ladlut_path=params.get("ladlut") or None,
+    )
+else:
+    raise ValueError(f"Unsupported loader type: {loader_type}")
+
+lower, upper = scene_part.bbox.bounds
+print(json.dumps({"bounds": [list(lower), list(upper)]}))
+"""
+
+_GEOTIFF_PREVIEW_SCRIPT = """
+import json
+import math
+import sys
+from PIL import Image
+import numpy as np
+
+
+payload = json.loads(sys.argv[1])
+asset_path = payload["asset_path"]
+max_dimension = max(2, int(payload["max_dimension"]))
+
+image = Image.open(asset_path)
+array = np.asarray(image, dtype=np.float64)
+if array.ndim > 2:
+    array = array[..., 0]
+
+height, width = array.shape
+step = max(1, int(math.ceil(max(width, height) / max_dimension)))
+row_indices = list(range(0, height, step))
+column_indices = list(range(0, width, step))
+
+if row_indices[-1] != height - 1:
+    row_indices.append(height - 1)
+if column_indices[-1] != width - 1:
+    column_indices.append(width - 1)
+
+tags = getattr(image, "tag_v2", None) or {}
+scale_tag = tags.get(33550)
+tiepoint_tag = tags.get(33922)
+nodata_tag = tags.get(42113)
+
+nodata_value = None
+if nodata_tag is not None:
+    try:
+        nodata_value = float(nodata_tag)
+    except (TypeError, ValueError):
+        nodata_value = None
+
+if scale_tag and len(scale_tag) >= 2 and tiepoint_tag and len(tiepoint_tag) >= 6:
+    pixel_scale_x = float(scale_tag[0])
+    pixel_scale_y = float(scale_tag[1])
+    raster_x, raster_y, _, world_x, world_y, _ = [float(value) for value in tiepoint_tag[:6]]
+else:
+    pixel_scale_x = 1.0
+    pixel_scale_y = 1.0
+    raster_x = 0.0
+    raster_y = 0.0
+    world_x = 0.0
+    world_y = 0.0
+
+
+def world_coordinates(row_index, column_index):
+    x = world_x + (column_index - raster_x) * pixel_scale_x
+    y = world_y - (row_index - raster_y) * pixel_scale_y
+    return x, y
+
+
+vertices = []
+vertex_indices = {}
+
+for sampled_row_index, row in enumerate(row_indices):
+    for sampled_column_index, column in enumerate(column_indices):
+        elevation = float(array[row, column])
+        if not np.isfinite(elevation):
+            continue
+        if nodata_value is not None and np.isclose(elevation, nodata_value):
+            continue
+
+        x, y = world_coordinates(row, column)
+        vertex_indices[(sampled_row_index, sampled_column_index)] = len(vertices)
+        vertices.append([x, y, elevation])
+
+faces = []
+for row in range(len(row_indices) - 1):
+    for column in range(len(column_indices) - 1):
+        quad = [
+            vertex_indices.get((row, column)),
+            vertex_indices.get((row, column + 1)),
+            vertex_indices.get((row + 1, column + 1)),
+            vertex_indices.get((row + 1, column)),
+        ]
+        if any(index is None for index in quad):
+            continue
+        faces.append(quad)
+
+print(json.dumps({"vertices": vertices, "faces": faces, "sample_step": step}, separators=(",", ":")))
+"""
 
 
 ############ From HELIOS++ API scanner.py file
@@ -119,6 +261,791 @@ def get_scanner_items(self, context):
     all_items.extend(tls_items)
     
     return all_items
+
+
+def parse_scene_part(part):
+    """Parse the loader and transform filters for one HELIOS scene part."""
+    scene_part = {
+        "loader_type": None,
+        "loader_params": {},
+        "scale": 1.0,
+        "offset": [0.0, 0.0, 0.0],
+        "rotation": [None, None, None],
+        "up_axis": "Z",
+        "forward_axis": "Y",
+    }
+
+    for filter_elem in part.findall("filter"):
+        filter_type = (filter_elem.get("type") or "").lower()
+        params = {
+            param.get("key"): param.get("value", "")
+            for param in filter_elem.findall("param")
+            if param.get("key")
+        }
+
+        if filter_type in SCENE_PART_LOADERS and scene_part["loader_type"] is None:
+            scene_part["loader_type"] = filter_type
+            scene_part["loader_params"] = params
+            scene_part["up_axis"] = params.get("up", "Z").upper()
+            scene_part["forward_axis"] = params.get("forward", "Y").upper()
+            continue
+
+        if filter_type == "scale" and "scale" in params:
+            scene_part["scale"] = float(params["scale"])
+            continue
+
+        if filter_type == "translate" and "offset" in params:
+            scene_part["offset"] = [float(value) for value in params["offset"].split(";")]
+            continue
+
+        if filter_type == "rotate":
+            for param in filter_elem.findall("param"):
+                if param.get("type") != "rotation":
+                    continue
+
+                rot_elem = param.find("rot")
+                if rot_elem is None:
+                    continue
+
+                angle = float(rot_elem.get("angle_deg", 0))
+                axis = (rot_elem.get("axis", "z") or "z").lower()
+                if axis == "x":
+                    scene_part["rotation"][0] = angle
+                elif axis == "y":
+                    scene_part["rotation"][1] = angle
+                elif axis == "z":
+                    scene_part["rotation"][2] = angle
+
+    return scene_part
+
+
+def resolve_scene_part_path(root_path, asset_path):
+    """Resolve a scene-part asset path against the HELIOS root folder."""
+    if not asset_path:
+        return None
+
+    if os.path.isabs(asset_path):
+        return os.path.normpath(asset_path)
+
+    return os.path.normpath(os.path.join(bpy.path.abspath(root_path), asset_path))
+
+
+def apply_scene_part_transform(objects, scale, offset, rotation):
+    """Apply the XML transform filters to imported Blender objects."""
+    for obj in objects:
+        obj.scale = (scale, scale, scale)
+        obj.location = offset
+        if rotation != [None, None, None]:
+            current_rotation = [
+                obj.rotation_euler.x,
+                obj.rotation_euler.y,
+                obj.rotation_euler.z,
+            ]
+            for index, angle in enumerate(rotation):
+                if angle is not None:
+                    current_rotation[index] += np.radians(angle)
+            obj.rotation_euler = current_rotation
+
+
+def get_objects_world_bounds(objects):
+    """Return the combined world-space bounds of a list of objects."""
+    min_corner = [float("inf")] * 3
+    max_corner = [float("-inf")] * 3
+
+    for obj in objects:
+        if hasattr(obj, "bound_box") and obj.bound_box:
+            corners = [obj.matrix_world @ Vector(corner) for corner in obj.bound_box]
+        else:
+            corners = [obj.matrix_world.translation]
+
+        for corner in corners:
+            min_corner[0] = min(min_corner[0], corner.x)
+            min_corner[1] = min(min_corner[1], corner.y)
+            min_corner[2] = min(min_corner[2], corner.z)
+            max_corner[0] = max(max_corner[0], corner.x)
+            max_corner[1] = max(max_corner[1], corner.y)
+            max_corner[2] = max(max_corner[2], corner.z)
+
+    if min_corner[0] == float("inf"):
+        return None
+
+    return tuple(min_corner), tuple(max_corner)
+
+
+def get_scene_preview_origin_offset(objects):
+    """Return an offset that recenters the imported preview scene near the origin."""
+    bounds = get_objects_world_bounds(objects)
+    if bounds is None:
+        return None
+
+    lower, upper = bounds
+    centroid = tuple((lower[index] + upper[index]) / 2.0 for index in range(3))
+    return tuple(-value for value in centroid)
+
+
+def should_recenter_scene_preview(offset):
+    """Return whether a preview is far enough from the origin to justify recentering."""
+    if offset is None:
+        return False
+    return any(abs(value) > SCENE_PREVIEW_RECENTER_THRESHOLD for value in offset)
+
+
+def translate_objects(objects, offset):
+    """Translate already-imported objects by a shared offset."""
+    if offset is None:
+        return
+
+    for obj in objects:
+        obj.location = tuple(obj.location[index] + offset[index] for index in range(3))
+
+
+def mark_scene_part_preview_object(obj, loader_type, source_path, preview_kind):
+    """Attach common metadata to generated scene-preview objects."""
+    obj.hide_render = True
+    obj["helios_loader_type"] = loader_type
+    obj["helios_source_path"] = source_path
+    obj["helios_preview_kind"] = preview_kind
+    obj["helios_preview_object"] = True
+
+    if preview_kind == "bbox":
+        obj["helios_placeholder"] = True
+
+
+def link_scene_part_object(context, obj):
+    """Link a generated object into the active collection and select it."""
+    context.collection.objects.link(obj)
+    context.view_layer.objects.active = obj
+    obj.select_set(True)
+
+
+def create_bbox_placeholder(context, name, bounds, loader_type, source_path):
+    """Create a lightweight wireframe bounding box for a non-OBJ scene part."""
+    lower, upper = bounds
+    min_x, min_y, min_z = lower
+    max_x, max_y, max_z = upper
+
+    vertices = [
+        (min_x, min_y, min_z),
+        (max_x, min_y, min_z),
+        (max_x, max_y, min_z),
+        (min_x, max_y, min_z),
+        (min_x, min_y, max_z),
+        (max_x, min_y, max_z),
+        (max_x, max_y, max_z),
+        (min_x, max_y, max_z),
+    ]
+    edges = [
+        (0, 1), (1, 2), (2, 3), (3, 0),
+        (4, 5), (5, 6), (6, 7), (7, 4),
+        (0, 4), (1, 5), (2, 6), (3, 7),
+    ]
+
+    mesh = bpy.data.meshes.new(f"{name}_bbox")
+    mesh.from_pydata(vertices, edges, [])
+    mesh.update()
+
+    obj = bpy.data.objects.new(name, mesh)
+    obj.display_type = 'WIRE'
+    mark_scene_part_preview_object(obj, loader_type, source_path, "bbox")
+    link_scene_part_object(context, obj)
+    return [obj]
+
+
+def create_preview_mesh_object(
+    context,
+    name,
+    vertices,
+    faces,
+    loader_type,
+    source_path,
+    *,
+    preview_kind,
+    smooth_shading=False,
+):
+    """Create a linked mesh object for a generated scene preview."""
+    mesh = bpy.data.meshes.new(f"{name}_preview")
+    mesh.from_pydata(vertices, [], faces)
+    mesh.update()
+    mesh.validate(verbose=False)
+
+    if smooth_shading:
+        for polygon in mesh.polygons:
+            polygon.use_smooth = True
+
+    obj = bpy.data.objects.new(name, mesh)
+    mark_scene_part_preview_object(obj, loader_type, source_path, preview_kind)
+    link_scene_part_object(context, obj)
+    return [obj]
+
+
+def build_scene_part_preview_name(loader_type, source_path, index):
+    """Create a readable object name for imported scene previews."""
+    source_name = os.path.splitext(os.path.basename(source_path or ""))[0]
+    if not source_name:
+        source_name = f"part_{index}"
+    return f"HELIOS_{loader_type}_{source_name}"
+
+
+def get_scene_part_subprocess_env(scene):
+    """Build the subprocess environment used for HELIOS scene-part queries."""
+    subprocess_env = os.environ.copy()
+    helios_python_root = os.path.join(bpy.path.abspath(scene.helios_root), "python")
+    if os.path.isdir(helios_python_root):
+        python_path = subprocess_env.get("PYTHONPATH")
+        subprocess_env["PYTHONPATH"] = (
+            helios_python_root if not python_path else helios_python_root + os.pathsep + python_path
+        )
+    return subprocess_env
+
+
+def run_scene_part_python_query(scene, command, script, payload):
+    """Run a Python helper script in a candidate interpreter."""
+    return subprocess.run(
+        command + ["-c", script, json.dumps(payload)],
+        capture_output=True,
+        text=True,
+        cwd=bpy.path.abspath(scene.helios_root) or None,
+        env=get_scene_part_subprocess_env(scene),
+    )
+
+
+def calculate_preview_merge_factor(item_count, target_count):
+    """Return the cubic merge factor required to stay near the target item count."""
+    if item_count <= target_count:
+        return 1
+    return max(1, int(math.ceil((item_count / target_count) ** (1.0 / 3.0))))
+
+
+def coarsen_voxel_cells(cells, target_count):
+    """Reduce voxel count by merging cells until the preview stays manageable."""
+    merge_factor = calculate_preview_merge_factor(len(cells), target_count)
+    if merge_factor == 1:
+        return cells, merge_factor
+
+    while True:
+        merged_cells = {(i // merge_factor, j // merge_factor, k // merge_factor) for i, j, k in cells}
+        if len(merged_cells) <= target_count:
+            return merged_cells, merge_factor
+        merge_factor += 1
+
+
+def build_voxel_mesh_data(cells, origin, cell_size):
+    """Build a cube mesh for a set of voxel cells."""
+    vertices = []
+    faces = []
+    cube_vertex_offsets = [
+        (0.0, 0.0, 0.0),
+        (1.0, 0.0, 0.0),
+        (1.0, 1.0, 0.0),
+        (0.0, 1.0, 0.0),
+        (0.0, 0.0, 1.0),
+        (1.0, 0.0, 1.0),
+        (1.0, 1.0, 1.0),
+        (0.0, 1.0, 1.0),
+    ]
+    cube_faces = [
+        (0, 1, 2, 3),
+        (4, 5, 6, 7),
+        (0, 1, 5, 4),
+        (1, 2, 6, 5),
+        (2, 3, 7, 6),
+        (3, 0, 4, 7),
+    ]
+
+    for i, j, k in sorted(cells):
+        base_x = origin[0] + i * cell_size
+        base_y = origin[1] + j * cell_size
+        base_z = origin[2] + k * cell_size
+        base_index = len(vertices)
+
+        vertices.extend(
+            [
+                (
+                    base_x + dx * cell_size,
+                    base_y + dy * cell_size,
+                    base_z + dz * cell_size,
+                )
+                for dx, dy, dz in cube_vertex_offsets
+            ]
+        )
+        faces.extend(
+            [(base_index + a, base_index + b, base_index + c, base_index + d) for a, b, c, d in cube_faces]
+        )
+
+    return vertices, faces
+
+
+def extract_last_json_object(stdout):
+    """Return the last JSON object printed to stdout, if any."""
+    output_lines = [line.strip() for line in stdout.splitlines() if line.strip()]
+    for line in reversed(output_lines):
+        if line.startswith("{"):
+            return json.loads(line)
+    return None
+
+
+def get_python_executable_from_env_dir(env_dir):
+    """Return the Python executable inside an environment directory."""
+    python_name = "python.exe" if os.name == "nt" else "python"
+    candidates = [
+        os.path.join(env_dir, python_name),
+        os.path.join(env_dir, "Scripts", python_name),
+        os.path.join(env_dir, "bin", python_name),
+    ]
+
+    for candidate in candidates:
+        if os.path.isfile(candidate):
+            return candidate
+
+    return None
+
+
+def infer_conda_root(path):
+    """Infer the conda installation root from an executable or directory path."""
+    current = os.path.normpath(path)
+    if os.path.isfile(current):
+        current = os.path.dirname(current)
+
+    tail = os.path.basename(current).lower()
+    parent_tail = os.path.basename(os.path.dirname(current)).lower()
+
+    if tail in {"scripts", "condabin", "bin"}:
+        if tail == "bin" and parent_tail == "library":
+            return os.path.dirname(os.path.dirname(current))
+        return os.path.dirname(current)
+
+    return current
+
+
+def get_conda_roots():
+    """Return likely conda installation roots on the current machine."""
+    home_dir = os.path.expanduser("~")
+    roots = []
+    seen = set()
+    candidates = [
+        os.environ.get("CONDA_PREFIX"),
+        os.environ.get("CONDA_EXE"),
+        os.environ.get("MAMBA_ROOT_PREFIX"),
+        os.environ.get("MAMBA_EXE"),
+        os.path.join(home_dir, "miniconda3"),
+        os.path.join(home_dir, "anaconda3"),
+        os.path.join(home_dir, "mambaforge"),
+        os.path.join(home_dir, "miniforge3"),
+        os.path.join("C:\\", "ProgramData", "miniconda3"),
+        os.path.join("C:\\", "ProgramData", "anaconda3"),
+    ]
+
+    for candidate in candidates:
+        if not candidate:
+            continue
+
+        root = infer_conda_root(candidate)
+        if not os.path.isdir(root):
+            continue
+
+        normalized = os.path.normcase(os.path.normpath(root))
+        if normalized in seen:
+            continue
+
+        seen.add(normalized)
+        roots.append(root)
+
+    return roots
+
+
+def get_conda_executable_candidates(manager):
+    """Return concrete conda or mamba executables instead of relying on PATH."""
+    executable_name = "conda.exe" if manager == "conda" else "mamba.exe"
+    script_name = "conda.bat" if manager == "conda" else "mamba.bat"
+    candidates = []
+    seen = set()
+
+    explicit = os.environ.get("CONDA_EXE" if manager == "conda" else "MAMBA_EXE")
+    if explicit:
+        candidates.append(explicit)
+
+    discovered = shutil.which(manager)
+    if discovered:
+        candidates.append(discovered)
+
+    for root in get_conda_roots():
+        candidates.extend(
+            [
+                os.path.join(root, "Scripts", executable_name),
+                os.path.join(root, "condabin", script_name),
+                os.path.join(root, "Library", "bin", script_name),
+            ]
+        )
+
+    resolved_candidates = []
+    for candidate in candidates:
+        if not candidate or not os.path.isfile(candidate):
+            continue
+
+        normalized = os.path.normcase(os.path.normpath(candidate))
+        if normalized in seen:
+            continue
+
+        seen.add(normalized)
+        resolved_candidates.append(candidate)
+
+    return resolved_candidates
+
+
+def get_conda_env_python(env_name):
+    """Return the Python executable for a named conda environment if it exists."""
+    if not env_name:
+        return None
+
+    if os.path.isdir(env_name):
+        return get_python_executable_from_env_dir(env_name)
+
+    for root in get_conda_roots():
+        if env_name.lower() == "base":
+            python_exe = get_python_executable_from_env_dir(root)
+        else:
+            python_exe = get_python_executable_from_env_dir(os.path.join(root, "envs", env_name))
+
+        if python_exe:
+            return python_exe
+
+    return None
+
+
+def get_python_command_candidates(scene):
+    """Return python commands that may provide access to the HELIOS package."""
+    env_name = scene.env_name.strip().strip("\"'")
+    target_env_name = env_name or "helios-dev"
+    candidates = []
+    seen = set()
+
+    def add_candidate(command):
+        normalized = tuple(
+            os.path.normcase(os.path.normpath(part)) if index == 0 and os.path.isabs(part) else part
+            for index, part in enumerate(command)
+        )
+        if normalized in seen:
+            return
+        seen.add(normalized)
+        candidates.append(command)
+
+    if env_name and os.path.isfile(env_name):
+        add_candidate([env_name])
+        return candidates
+
+    if scene.env_manager in {"conda", "mamba"}:
+        conda_python = get_conda_env_python(target_env_name)
+        if conda_python:
+            add_candidate([conda_python])
+
+        for executable in get_conda_executable_candidates(scene.env_manager):
+            add_candidate([executable, "run", "-n", target_env_name, "python"])
+    elif scene.env_manager == "venv" and env_name:
+        venv_dir = os.path.join(scene.helios_root, env_name)
+        python_exe = get_python_executable_from_env_dir(venv_dir)
+        if python_exe:
+            add_candidate([python_exe])
+
+    add_candidate(["python"])
+    return candidates
+
+
+def query_scene_part_bbox_with_helios(scene, loader_type, source_path, loader_params):
+    """Ask a HELIOS-enabled Python interpreter for the scene-part bounding box."""
+    payload = {
+        "loader_type": loader_type,
+        "asset_path": source_path,
+        "params": loader_params,
+    }
+    errors = []
+
+    for command in get_python_command_candidates(scene):
+        try:
+            result = run_scene_part_python_query(scene, command, _BBOX_QUERY_SCRIPT, payload)
+        except OSError as exc:
+            errors.append(f"{' '.join(command)}: {exc}")
+            continue
+
+        if result.returncode != 0:
+            stderr = result.stderr.strip().splitlines()
+            errors.append(stderr[-1] if stderr else f"{' '.join(command)} failed")
+            continue
+
+        data = extract_last_json_object(result.stdout)
+        if data is not None:
+            lower, upper = data["bounds"]
+            return (tuple(lower), tuple(upper)), errors
+
+        errors.append(f"{' '.join(command)} returned no JSON bounding box")
+
+    return None, errors
+
+
+def query_geotiff_preview_mesh(scene, source_path):
+    """Create a sampled terrain mesh preview for a GeoTIFF scene part."""
+    payload = {
+        "asset_path": source_path,
+        "max_dimension": MAX_TERRAIN_PREVIEW_DIMENSION,
+    }
+    errors = []
+
+    for command in get_python_command_candidates(scene):
+        try:
+            result = run_scene_part_python_query(scene, command, _GEOTIFF_PREVIEW_SCRIPT, payload)
+        except OSError as exc:
+            errors.append(f"{' '.join(command)}: {exc}")
+            continue
+
+        if result.returncode != 0:
+            stderr = result.stderr.strip().splitlines()
+            errors.append(stderr[-1] if stderr else f"{' '.join(command)} failed")
+            continue
+
+        data = extract_last_json_object(result.stdout)
+        if data is not None and data.get("vertices") and data.get("faces"):
+            return data, errors
+
+        errors.append(f"{' '.join(command)} returned no GeoTIFF preview data")
+
+    return None, errors
+
+
+def query_scene_part_preview_from_xyz(source_path, loader_params):
+    """Build a voxelized mesh preview from an XYZ point cloud."""
+    separator = loader_params.get("separator")
+    voxel_size = float(loader_params.get("voxelSize", 0.0) or 0.0)
+    if voxel_size <= 0:
+        return None, ["XYZ preview requires a positive voxelSize"]
+
+    occupied_cells = set()
+
+    with open(source_path, "r", encoding="utf-8") as handle:
+        for line in handle:
+            stripped = line.strip()
+            if not stripped or stripped.startswith("//"):
+                continue
+
+            parts = stripped.split(separator) if separator else stripped.split()
+            parts = [value for value in parts if value]
+            if len(parts) < 3:
+                continue
+
+            try:
+                x, y, z = (float(parts[0]), float(parts[1]), float(parts[2]))
+            except ValueError:
+                continue
+
+            occupied_cells.add(
+                (
+                    int(math.floor(x / voxel_size)),
+                    int(math.floor(y / voxel_size)),
+                    int(math.floor(z / voxel_size)),
+                )
+            )
+
+    if not occupied_cells:
+        return None, ["XYZ preview found no voxel cells"]
+
+    occupied_cells, merge_factor = coarsen_voxel_cells(occupied_cells, MAX_VOXEL_PREVIEW_CELLS)
+    cell_size = voxel_size * merge_factor
+    vertices, faces = build_voxel_mesh_data(occupied_cells, (0.0, 0.0, 0.0), cell_size)
+    return {
+        "vertices": vertices,
+        "faces": faces,
+        "preview_kind": "xyz_voxels",
+        "merge_factor": merge_factor,
+    }, []
+
+
+def query_scene_part_preview_from_vox(source_path):
+    """Build a voxel mesh preview from a HELIOS VOX file."""
+    min_corner = None
+    voxel_size = None
+    occupied_cells = set()
+
+    with open(source_path, "r", encoding="utf-8") as handle:
+        for line in handle:
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if stripped.startswith("#min_corner:"):
+                min_corner = tuple(float(value) for value in stripped.split(":", 1)[1].split())
+                continue
+            if stripped.startswith("#res:"):
+                voxel_size = float(stripped.split(":", 1)[1].strip().split()[0])
+                continue
+            if stripped[0] == "#" or not stripped[0].isdigit():
+                continue
+
+            parts = stripped.split()
+            if len(parts) < 3:
+                continue
+            occupied_cells.add((int(parts[0]), int(parts[1]), int(parts[2])))
+
+    if min_corner is None or voxel_size is None:
+        return None, ["VOX preview is missing min_corner or res metadata"]
+    if not occupied_cells:
+        return None, ["VOX preview found no voxel cells"]
+
+    occupied_cells, merge_factor = coarsen_voxel_cells(occupied_cells, MAX_VOXEL_PREVIEW_CELLS)
+    cell_size = voxel_size * merge_factor
+    vertices, faces = build_voxel_mesh_data(occupied_cells, min_corner, cell_size)
+    return {
+        "vertices": vertices,
+        "faces": faces,
+        "preview_kind": "voxels",
+        "merge_factor": merge_factor,
+    }, []
+
+
+def create_scene_part_preview(context, scene, name, loader_type, source_path, loader_params):
+    """Create the best available visible preview for a non-OBJ scene part."""
+    errors = []
+
+    try:
+        if loader_type == "geotiffloader":
+            preview_data, errors = query_geotiff_preview_mesh(scene, source_path)
+            if preview_data is not None:
+                return (
+                    create_preview_mesh_object(
+                        context,
+                        name,
+                        preview_data["vertices"],
+                        preview_data["faces"],
+                        loader_type,
+                        source_path,
+                        preview_kind="terrain_mesh",
+                        smooth_shading=True,
+                    ),
+                    "mesh",
+                    errors,
+                )
+        elif loader_type == "xyzloader":
+            preview_data, errors = query_scene_part_preview_from_xyz(source_path, loader_params)
+            if preview_data is not None:
+                return (
+                    create_preview_mesh_object(
+                        context,
+                        name,
+                        preview_data["vertices"],
+                        preview_data["faces"],
+                        loader_type,
+                        source_path,
+                        preview_kind=preview_data["preview_kind"],
+                    ),
+                    "mesh",
+                    errors,
+                )
+        elif loader_type == "detailedvoxels":
+            preview_data, errors = query_scene_part_preview_from_vox(source_path)
+            if preview_data is not None:
+                return (
+                    create_preview_mesh_object(
+                        context,
+                        name,
+                        preview_data["vertices"],
+                        preview_data["faces"],
+                        loader_type,
+                        source_path,
+                        preview_kind=preview_data["preview_kind"],
+                    ),
+                    "mesh",
+                    errors,
+                )
+    except Exception as exc:
+        errors.append(str(exc))
+
+    bounds, bbox_errors = resolve_scene_part_bbox(scene, loader_type, source_path, loader_params)
+    errors.extend(bbox_errors)
+    if bounds is None:
+        return None, None, errors
+
+    return (
+        create_bbox_placeholder(context, name, bounds, loader_type, source_path),
+        "bbox",
+        errors,
+    )
+
+
+def query_scene_part_bbox_from_xyz(source_path, loader_params):
+    """Estimate an XYZ loader bounding box directly from the point cloud file."""
+    separator = loader_params.get("separator")
+    voxel_size = float(loader_params.get("voxelSize", 0.0) or 0.0)
+    min_corner = [float("inf")] * 3
+    max_corner = [float("-inf")] * 3
+
+    with open(source_path, "r", encoding="utf-8") as handle:
+        for line in handle:
+            stripped = line.strip()
+            if not stripped:
+                continue
+
+            parts = stripped.split(separator) if separator else stripped.split()
+            parts = [value for value in parts if value]
+            if len(parts) < 3:
+                continue
+
+            try:
+                xyz = [float(parts[0]), float(parts[1]), float(parts[2])]
+            except ValueError:
+                continue
+
+            for index, value in enumerate(xyz):
+                min_corner[index] = min(min_corner[index], value)
+                max_corner[index] = max(max_corner[index], value)
+
+    if min_corner[0] == float("inf"):
+        return None
+
+    half_voxel = voxel_size / 2.0
+    lower = tuple(value - half_voxel for value in min_corner)
+    upper = tuple(value + half_voxel for value in max_corner)
+    return lower, upper
+
+
+def query_scene_part_bbox_from_vox(source_path):
+    """Estimate a VOX loader bounding box from the file header."""
+    with open(source_path, "r", encoding="utf-8") as handle:
+        header = "".join(handle.readline() for _ in range(8))
+
+    min_match = re.search(r"#min_corner:\s*([^\n#]+)", header)
+    max_match = re.search(r"#max_corner:\s*([^\n#]+)", header)
+    res_match = re.search(r"#res:\s*([^\s#]+)", header)
+    if not (min_match and max_match and res_match):
+        return None
+
+    min_corner = tuple(float(value) for value in min_match.group(1).split())
+    max_corner = tuple(float(value) for value in max_match.group(1).split())
+    voxel_size = float(res_match.group(1))
+    half_voxel = voxel_size / 2.0
+
+    lower = tuple(value + half_voxel for value in min_corner)
+    upper = tuple(value - half_voxel for value in max_corner)
+    return lower, upper
+
+
+def resolve_scene_part_bbox(scene, loader_type, source_path, loader_params):
+    """Resolve the best-effort bounding box for a non-OBJ scene part."""
+    bounds, errors = query_scene_part_bbox_with_helios(
+        scene,
+        loader_type,
+        source_path,
+        loader_params,
+    )
+    if bounds is not None:
+        return bounds, errors
+
+    if loader_type == "xyzloader":
+        local_bounds = query_scene_part_bbox_from_xyz(source_path, loader_params)
+        if local_bounds is not None:
+            return local_bounds, errors
+
+    if loader_type == "detailedvoxels":
+        local_bounds = query_scene_part_bbox_from_vox(source_path)
+        if local_bounds is not None:
+            return local_bounds, errors
+
+    return None, errors
 
 
 def write_trajectory(trajectory_file, trajectory_data):
