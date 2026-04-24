@@ -136,11 +136,7 @@ class HELIOS_Platform_SubPanel(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         scene = context.scene
-
-        if bpy.app.version[0] >= 5:     # Blender version is 5
-            current_scannerStgs_name = getattr(scene, "scannerStgs_name", "")
-        else:
-            current_scannerStgs_name = scene.get("scannerStgs_name", "")
+        current_scannerStgs_name = scene.scannerStgs_name
 
         if scene.helios_root == "" or current_scannerStgs_name == "":
             layout.label(text="")
@@ -196,11 +192,7 @@ class HELIOS_Survey_SubPanel(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         scene = context.scene
-
-        if bpy.app.version[0] >= 5:     # Blender version is 5
-            current_scannerStgs_name = getattr(scene, "scannerStgs_name", "")
-        else:
-            current_scannerStgs_name = scene.get("scannerStgs_name", "")
+        current_scannerStgs_name = scene.scannerStgs_name
             
         if scene.helios_root == "" or scene.helios_platform_type is None or current_scannerStgs_name == "":
             layout.label(text="")
@@ -227,11 +219,7 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         scene = context.scene
-
-        if bpy.app.version[0] >= 5:     # Blender version is 5
-            current_scannerStgs_name = getattr(scene, "scannerStgs_name", "")
-        else:
-            current_scannerStgs_name = scene.get("scannerStgs_name", "")
+        current_scannerStgs_name = scene.scannerStgs_name
             
         if scene.helios_root == "" or scene.helios_platform_type is None or current_scannerStgs_name == "":
             return

@@ -92,18 +92,11 @@ class ImportSceneOperator(bpy.types.Operator, ImportHelper):
                 bpy.ops.object.select_all(action='DESELECT')
 
                 if loader_type == "objloader":
-                    if int(bpy.app.version_string[0]) > 3:
-                        bpy.ops.wm.obj_import(
-                            filepath=source_path,
-                            up_axis=part_spec["up_axis"],
-                            forward_axis=part_spec["forward_axis"],
-                        )
-                    else:
-                        bpy.ops.import_scene.obj(
-                            filepath=source_path,
-                            axis_up=part_spec["up_axis"],
-                            axis_forward=part_spec["forward_axis"],
-                        )
+                    bpy.ops.wm.obj_import(
+                        filepath=source_path,
+                        up_axis=part_spec["up_axis"],
+                        forward_axis=part_spec["forward_axis"],
+                    )
                     imported_objects = list(context.selected_objects)
                 elif loader_type in helios_utils.NON_OBJ_SCENE_PART_LOADERS:
                     preview_name = helios_utils.build_scene_part_preview_name(
@@ -241,11 +234,8 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
         # Deselect all objects before import
         bpy.ops.object.select_all(action='DESELECT')
         
-        # Import the platform
-        if int(bpy.app.version_string[0]) > 3:
-            bpy.ops.wm.obj_import(filepath=platform_path, up_axis=up_axis, forward_axis=forward_axis)
-        else:
-            bpy.ops.import_scene.obj(filepath=platform_path, axis_up=up_axis, axis_forward=forward_axis)
+        # Blender 5 ships the modern OBJ importer.
+        bpy.ops.wm.obj_import(filepath=platform_path, up_axis=up_axis, forward_axis=forward_axis)
         
         imported_objs = [obj for obj in context.selected_objects]
         if not imported_objs:
@@ -647,27 +637,15 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 obj_name = bpy.path.clean_name(obj.name)
                 file_path = os.path.join(export_dir, f"{obj_name}.obj")
 
-                if (int(bpy.app.version[0]) > 3) or (int(bpy.app.version[0]) == 3 and int(bpy.app.version[1]) >= 2):
-                    bpy.ops.wm.obj_export(
-                        filepath=file_path,
-                        export_selected_objects=True,
-                        apply_modifiers=True,
-                        export_materials=True,
-                        export_triangulated_mesh=True,
-                        up_axis='Z',
-                        forward_axis='Y'
-                    )
-                else:
-                    # Legacy exporter for Blender < 3.2
-                    bpy.ops.export_scene.obj(
-                        filepath=file_path,
-                        use_selection=True,
-                        use_mesh_modifiers=True,
-                        use_materials=True,
-                        use_triangles=True,
-                        axis_up='Z',
-                        forward_axis='Y'
-                    )
+                bpy.ops.wm.obj_export(
+                    filepath=file_path,
+                    export_selected_objects=True,
+                    apply_modifiers=True,
+                    export_materials=True,
+                    export_triangulated_mesh=True,
+                    up_axis='Z',
+                    forward_axis='Y'
+                )
             
             for obj in selected_objs:
                 obj.select_set(True)
