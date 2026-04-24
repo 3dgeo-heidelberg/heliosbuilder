@@ -34,7 +34,6 @@ def register():
     register_class(HELIOS_Survey_SubPanel)
     register_class(HELIOS_ExportScript_SubPanel)
     register_class(CreateHeliosScriptOperator)
-    register_class(RunHeliosScriptOperator)
     register_class(WaypointItem)
 
     scene.helios_root = StringProperty(
@@ -100,18 +99,6 @@ def register():
     scene.scannerStgs_horizontal_res = FloatProperty(name="Horizontal Resolution", default=0.0, update=ScannerSettingsToPlatformOperator.execute, precision=4, description= "Targeted resolution in degrees in the direction of the head rotation (for static platforms). Setting this will overwrite the 'Head Rotation' value")
 
     scene.script_path = StringProperty(name="Script Path", default="", description="Path to save the generated HELIOS++ script")
-    scene.env_manager = EnumProperty(
-        name="Environment Manager",
-        description="Specify the environment manager to run the HELIOS++ script or use the system Python environment",
-        items=[
-            ('conda', "Conda", "Use Conda to manage the environment"),
-            ('mamba', "Mamba", "Use Mamba to manage the environment"),
-            ('venv', "Venv", "Use Python's built-in venv to manage the environment"),
-            ('system', "System", "Use the system Python environment")
-        ],
-        default='conda'
-    )
-    scene.env_name = StringProperty(name="Environment Name", default="", description="Name of the environment where HELIOS++ API is installed. Use 'System' option if you are pasting the full path to the Python executable")
 
 def unregister():
     scene = bpy.types.Scene
@@ -138,8 +125,6 @@ def unregister():
     del scene.scannerStgs_horizontal_res
 
     del scene.script_path
-    del scene.env_manager
-    del scene.env_name
 
     unregister_class(ImportHeliosRootFolder)
     unregister_class(ImportSceneOperator)
@@ -147,7 +132,6 @@ def unregister():
     unregister_class(SetRotationAnglesFromSelectionOperator)
     unregister_class(ScannerSettingsToPlatformOperator)
     unregister_class(CreateHeliosScriptOperator)
-    unregister_class(RunHeliosScriptOperator)
     unregister_class(HELIOSPanel)
     unregister_class(HELIOS_Scene_SubPanel)
     unregister_class(HELIOS_Scanner_SubPanel)

@@ -1,6 +1,5 @@
 import xml.etree.ElementTree as ET
 import os
-import platform
 import bpy
 import csv
 import math
@@ -9,8 +8,8 @@ from mathutils import Vector
 from datetime import datetime
 from bpy.props import StringProperty
 from bpy_extras.io_utils import ImportHelper
-from mathutils import Euler
-import subprocess
+
+from . import utils as helios_utils
 
 
 class ImportHeliosRootFolder(bpy.types.Operator, ImportHelper):
@@ -54,86 +53,128 @@ class ImportSceneOperator(bpy.types.Operator, ImportHelper):
     filter_glob: StringProperty(default="*.xml", options={'HIDDEN'})
 
     def execute(self, context):
-        helios_root = context.scene.helios_root
+        scene = context.scene
+        helios_root = scene.helios_root
+        window = context.window
 
         if not helios_root:
             self.report({'ERROR'}, "Select a HELIOS++ root folder first...")
             return {'CANCELLED'}
         try:
+            if window is not None:
+                window.cursor_modal_set('WAIT')
             tree = ET.parse(self.filepath)
             root = tree.getroot()
+            imported_part_count = 0
+            mesh_preview_count = 0
+            bbox_preview_count = 0
+            imported_scene_objects = []
+            scene_origin_offset = None
+            warnings = []
 
-            for part in root.findall(".//part"):
-                obj_path = None
-                scale = 1.0
-                offset = [0.0, 0.0, 0.0]
-                rotation = [None, None, None]  # Euler angles in degrees
-                up_axis = 'Z'
-                forward_axis = 'Y'
+            for index, part in enumerate(root.findall(".//part"), start=1):
+                part_spec = helios_utils.parse_scene_part(part)
+                loader_type = part_spec["loader_type"]
+                if loader_type is None:
+                    continue
 
-                for filter_elem in part.findall("filter"):
-                    ftype = filter_elem.get("type")
-                    if ftype == "objloader":
-                        for param in filter_elem.findall("param"):
-                            if param.get("key") == "filepath":
-                                obj_path = param.get("value")
-                            if param.get("key") == "up":
-                                up_axis = param.get("value").upper()
-                    elif ftype == "scale":
-                        for param in filter_elem.findall("param"):
-                            if param.get("key") == "scale":
-                                scale = float(param.get("value"))
-                    elif ftype == "translate":
-                        for param in filter_elem.findall("param"):
-                            if param.get("key") == "offset":
-                                offset = [float(x) for x in param.get("value").split(";")]
-                    elif ftype == "rotate":
-                        for param in filter_elem.findall("param"):
-                            if param.get("type") == "rotation":
-                                rot_elem = param.find("rot")
-                                if rot_elem is not None:
-                                    angle = float(rot_elem.get("angle_deg", 0))
-                                    axis = rot_elem.get("axis", "z")
-                                    # Only support single axis rotation for now
-                                    if axis == "x":
-                                        rotation[0] = angle
-                                    elif axis == "y":
-                                        rotation[1] = angle
-                                    elif axis == "z":
-                                        rotation[2] = angle
+                source_path = helios_utils.resolve_scene_part_path(
+                    helios_root,
+                    part_spec["loader_params"].get("filepath"),
+                )
+                if not source_path:
+                    warnings.append(f"Part {index}: missing filepath for {loader_type}")
+                    continue
+                if not os.path.exists(source_path):
+                    warnings.append(f"Part {index}: source file not found: {source_path}")
+                    continue
 
-                if obj_path:
-                    abs_obj_path = os.path.join(helios_root, obj_path) if not os.path.isabs(obj_path) else obj_path
-                    if not os.path.exists(abs_obj_path):
-                        self.report({'WARNING'}, f"OBJ file not found: {abs_obj_path}")
+                bpy.ops.object.select_all(action='DESELECT')
+
+                if loader_type == "objloader":
+                    bpy.ops.wm.obj_import(
+                        filepath=source_path,
+                        up_axis=part_spec["up_axis"],
+                        forward_axis=part_spec["forward_axis"],
+                    )
+                    imported_objects = list(context.selected_objects)
+                elif loader_type in helios_utils.NON_OBJ_SCENE_PART_LOADERS:
+                    preview_name = helios_utils.build_scene_part_preview_name(
+                        loader_type,
+                        source_path,
+                        index,
+                    )
+                    imported_objects, preview_mode, preview_errors = helios_utils.create_scene_part_preview(
+                        context,
+                        scene,
+                        preview_name,
+                        loader_type,
+                        source_path,
+                        part_spec["loader_params"],
+                    )
+                    if imported_objects is None:
+                        warnings.append(
+                            f"Part {index}: could not create preview for {loader_type} "
+                            f"({'; '.join(preview_errors)})"
+                        )
                         continue
 
-                    # Blender 5 ships the modern OBJ importer.
-                    bpy.ops.wm.obj_import(
-                        filepath=abs_obj_path,
-                        up_axis=up_axis,
-                        forward_axis=forward_axis,
-                    )
+                    if preview_mode == "mesh":
+                        mesh_preview_count += 1
+                    elif preview_mode == "bbox":
+                        bbox_preview_count += 1
+                else:
+                    warnings.append(f"Part {index}: unsupported loader type {loader_type}")
+                    continue
 
-                    imported_objs = [obj for obj in context.selected_objects]
+                helios_utils.apply_scene_part_transform(
+                    imported_objects,
+                    part_spec["scale"],
+                    part_spec["offset"],
+                    part_spec["rotation"],
+                )
 
-                    for obj in imported_objs:
-                        obj.scale = (scale, scale, scale)
-                        obj.location = offset
-                        # Convert rotation from degrees to radians
-                        if rotation != [None, None, None]:
-                            # Add the rotation to the existing rotation of the object
-                            r = [obj.rotation_euler.x, obj.rotation_euler.y, obj.rotation_euler.z]
-                            for i in range(3):
-                                if rotation[i] is not None:
-                                    r[i] += math.radians(rotation[i])
-                            obj.rotation_euler = r
+                if scene_origin_offset is None:
+                    candidate_origin_offset = helios_utils.get_scene_preview_origin_offset(imported_objects)
+                    if helios_utils.should_recenter_scene_preview(candidate_origin_offset):
+                        scene_origin_offset = candidate_origin_offset
+                        helios_utils.translate_objects(
+                            imported_scene_objects + imported_objects,
+                            scene_origin_offset,
+                        )
+                else:
+                    helios_utils.translate_objects(imported_objects, scene_origin_offset)
 
-            self.report({'INFO'}, f"Scene imported from {self.filepath}")
+                imported_scene_objects.extend(imported_objects)
+                imported_part_count += 1
+
+            if imported_part_count == 0:
+                warning_message = warnings[0] if warnings else "No supported scene parts found."
+                self.report({'ERROR'}, warning_message)
+                return {'CANCELLED'}
+
+            if warnings:
+                print("\n".join(f"HELIOS scene import warning: {warning}" for warning in warnings))
+                self.report(
+                    {'WARNING'},
+                    f"Imported {imported_part_count} scene parts "
+                    f"({mesh_preview_count} mesh previews, {bbox_preview_count} bbox fallbacks). "
+                    f"Skipped {len(warnings)} parts; see console for details."
+                )
+            else:
+                self.report(
+                    {'INFO'},
+                    f"Scene imported from {self.filepath} "
+                    f"({imported_part_count} parts, {mesh_preview_count} mesh previews, "
+                    f"{bbox_preview_count} bbox fallbacks)"
+                )
             return {'FINISHED'}
         except Exception as e:
             self.report({'ERROR'}, str(e))
             return {'CANCELLED'}
+        finally:
+            if window is not None:
+                window.cursor_modal_restore()
             
 class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
     """
@@ -431,7 +472,6 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
     bl_label = "Create HELIOS++ script"
 
     def execute(self, context):
-        layout = self.layout
         scene = context.scene
         helios_root = context.scene.helios_root
 
@@ -613,87 +653,4 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
             return {'FINISHED'}
         except Exception as e:
             self.report({'ERROR'}, str(e))
-            return {'CANCELLED'}
-        
-
-class RunHeliosScriptOperator(bpy.types.Operator):
-    """
-    Run a HELIOS++ Python script from the add-on.
-
-    This operator allows you to select and execute a HELIOS++ Python script
-    directly from Blender. The script should be located in the HELIOS++ root
-    folder and will be executed using the system's default Python interpreter.
-    """
-
-    bl_idname = "wm.run_helios_script"
-    bl_label = "Run HELIOS++ script"
-    bl_options = {'REGISTER', 'UNDO'}
-
-    def invoke(self, context, event):
-        scene = context.scene
-        
-        if not scene.script_path:
-            self.report({'ERROR'}, "Create a HELIOS++ script first.")
-            return {'CANCELLED'}
-
-        # If no env, force the user to see the Dialog
-        if scene.env_name == "":
-            # invoke_props_dialog calls draw(), then waits for 'OK' to call execute()
-            return context.window_manager.invoke_props_dialog(self, width=400)
-        
-        # If everything is fine, run immediately without popup
-        return self.execute(context)
-
-    def execute(self, context):
-        scene = context.scene
-        is_windows = platform.system() == "Windows"
-        # Build the command
-        # check of scene.env_name is a path
-        if os.path.isfile(scene.env_name.replace("'", "").replace('"', '')):
-            cmd = f"cd \"{scene.helios_root}\" && \"{scene.env_name}\" \"{scene.script_path}\""
-        elif scene.env_manager in ["conda", "mamba"]:
-            cmd = f"cd \"{scene.helios_root}\" && {scene.env_manager} run -n {scene.env_name} python \"{scene.script_path}\""
-        elif scene.env_manager == "venv":
-            if is_windows:
-                venv_bin = "Scripts"
-            else:
-                venv_bin = "bin"
-
-            python_exe = os.path.join(scene.helios_root, scene.env_name, venv_bin, "python")
-            cmd = f"cd \"{scene.helios_root}\" && \"{python_exe}\" \"{scene.script_path}\""
-
-        elif scene.env_name == "" or scene.env_manager == "SYSTEM":
-            cmd = f"cd \"{scene.helios_root}\" && python \"{scene.script_path}\""
-
-        print(f"Executing: {cmd}\n\n")
-        
-        try:
-            # Change cursor to wait so user knows it's working
-            context.window.cursor_modal_set('WAIT')
-            # Run the cmd
-            # result = subprocess.run(cmd, shell=True, capture_output=True, text=True)
-            if is_windows:
-                result = subprocess.run(cmd, shell=True, capture_output=True, text=True, env=os.environ.copy())
-            else:
-                result = subprocess.run(
-                    ['/bin/bash', '-i', '-c', cmd], 
-                    capture_output=True, 
-                    text=True,
-                    env=os.environ.copy()
-                )
-            
-            context.window.cursor_modal_restore()
-            
-            if str(result.returncode) == "0":
-                self.report({'INFO'}, f"Script executed successfully")
-                print(result.stdout)
-                return {'FINISHED'}
-            else:
-                self.report({'ERROR'}, f"HELIOS++ Error\nRun the command in a terminal to see the full error message:\n{cmd}")
-                print(result.stderr)
-                return {'CANCELLED'}
-                
-        except Exception as e:
-            context.window.cursor_modal_restore()
-            self.report({'ERROR'}, f"Error: {e}")
             return {'CANCELLED'}
