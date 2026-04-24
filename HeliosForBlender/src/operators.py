@@ -35,6 +35,7 @@ class ImportHeliosRootFolder(bpy.types.Operator, ImportHelper):
 
     def execute(self, context):
         context.scene.helios_root = self.directory
+        helios_utils.set_persisted_helios_root(context, self.directory)
         self.report({'INFO'}, f"HELIOS++ root set to: {self.directory}")
         return {'FINISHED'}
 

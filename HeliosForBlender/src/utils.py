@@ -11,6 +11,8 @@ import subprocess
 from mathutils import Vector
 
 
+ADDON_MODULE_NAME = (__package__ or __name__).split(".")[0]
+
 SCENE_PART_LOADERS = {"objloader", "geotiffloader", "xyzloader", "detailedvoxels"}
 NON_OBJ_SCENE_PART_LOADERS = SCENE_PART_LOADERS - {"objloader"}
 MAX_TERRAIN_PREVIEW_DIMENSION = 256
@@ -193,6 +195,30 @@ SCANNER_REGISTRY: dict[str, tuple[str, str]] = {
     "pano_scanner": ("data/scanners_tls.xml", "panoscanner"),
 }
 ############
+
+
+def get_addon_preferences(context):
+    """Return this add-on's persisted preferences, if Blender exposes them."""
+    addon = context.preferences.addons.get(ADDON_MODULE_NAME)
+    if addon is None:
+        return None
+    return addon.preferences
+
+
+def get_persisted_helios_root(context):
+    """Return the stored HELIOS++ root folder from add-on preferences."""
+    preferences = get_addon_preferences(context)
+    if preferences is None:
+        return ""
+    return preferences.helios_root
+
+
+def set_persisted_helios_root(context, root_path):
+    """Store the HELIOS++ root folder in add-on preferences."""
+    preferences = get_addon_preferences(context)
+    if preferences is not None:
+        preferences.helios_root = root_path
+
 
 def get_platform_items(self, context):
     """Callback to dynamically populate the scanner dropdown."""

@@ -1,4 +1,5 @@
 import bpy
+from bpy.app.handlers import persistent
 from bpy.props import StringProperty, EnumProperty, IntProperty, FloatProperty, CollectionProperty, BoolProperty
 from bpy.utils import register_class, unregister_class
 
@@ -16,9 +17,63 @@ bl_info = {
     "category": "Science",
 }
 
+
+def update_helios_root(self, context):
+    set_persisted_helios_root(context, self.helios_root)
+
+
+def apply_helios_root_to_scenes(root_path):
+    if not hasattr(bpy.types.Scene, "helios_root"):
+        return False
+
+    try:
+        scenes = bpy.data.scenes
+    except AttributeError:
+        return False
+
+    for blender_scene in scenes:
+        if blender_scene.helios_root != root_path:
+            blender_scene.helios_root = root_path
+
+    return True
+
+
+def sync_persisted_helios_root_to_scenes(context=None):
+    if context is None:
+        context = bpy.context
+
+    return apply_helios_root_to_scenes(get_persisted_helios_root(context))
+
+
+def update_persisted_helios_root(self, context):
+    apply_helios_root_to_scenes(self.helios_root)
+
+
+@persistent
+def restore_helios_root_after_load(_dummy):
+    sync_persisted_helios_root_to_scenes()
+
+
+class HELIOSAddonPreferences(bpy.types.AddonPreferences):
+    bl_idname = ADDON_MODULE_NAME
+
+    helios_root: StringProperty(
+        name="HELIOS++ root folder",
+        description="Stored HELIOS++ root folder",
+        subtype='DIR_PATH',
+        default="",
+        update=update_persisted_helios_root,
+    )
+
+    def draw(self, context):
+        self.layout.prop(self, "helios_root")
+
+
 def register():
     scene = bpy.types.Scene
+    persisted_helios_root = get_persisted_helios_root(bpy.context)
 
+    register_class(HELIOSAddonPreferences)
     # Operator registration
     register_class(ImportHeliosRootFolder)
     register_class(ImportSceneOperator)
@@ -40,8 +95,14 @@ def register():
         name="HELIOS++ root folder",
         description="Root folder",
         subtype='DIR_PATH',
-        default=""
+        default=persisted_helios_root,
+        update=update_helios_root,
     )
+
+    if restore_helios_root_after_load not in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.append(restore_helios_root_after_load)
+
+    sync_persisted_helios_root_to_scenes()
     
     scene.helios_platform_type = EnumProperty(
         name="Platform type",
@@ -102,6 +163,10 @@ def register():
 
 def unregister():
     scene = bpy.types.Scene
+
+    if restore_helios_root_after_load in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(restore_helios_root_after_load)
+
     del scene.helios_root
     del scene.helios_platform_type
     del scene.verbosity_dropdown
@@ -139,6 +204,7 @@ def unregister():
     unregister_class(HELIOS_Survey_SubPanel)
     unregister_class(HELIOS_ExportScript_SubPanel)
     unregister_class(WaypointItem)
+    unregister_class(HELIOSAddonPreferences)
 
 class WaypointItem(bpy.types.PropertyGroup):
     # This vector property stores the X, Y, Z

@@ -25,6 +25,7 @@ class HELIOSPanel(bpy.types.Panel):
         scene = context.scene
 
         layout.label(text="HELIOS++ root folder")
+        layout.prop(scene, "helios_root", text="")
         layout.operator(ImportHeliosRootFolder.bl_idname, text="Select folder", icon='FILE_FOLDER')
 
 class HELIOS_Scene_SubPanel(bpy.types.Panel):
