@@ -18,6 +18,9 @@ NON_OBJ_SCENE_PART_LOADERS = SCENE_PART_LOADERS - {"objloader"}
 MAX_TERRAIN_PREVIEW_DIMENSION = 256
 MAX_VOXEL_PREVIEW_CELLS = 30000
 SCENE_PREVIEW_RECENTER_THRESHOLD = 10000.0
+SCANNER_FOV_PREVIEW_PROP = "helios_scanner_fov_preview"
+SCANNER_FOV_PREVIEW_PLATFORM_PROP = "helios_scanner_fov_platform"
+SCANNER_FOV_PREVIEW_MATERIAL = "HELIOS Scanner FOV Preview"
 
 _BBOX_QUERY_SCRIPT = """
 import json
@@ -267,26 +270,269 @@ def get_scanner_items(self, context):
     all_items = []
     als_items = []
     tls_items = []
-    for enum, scanner in enumerate(SCANNER_REGISTRY):
-        print(list(SCANNER_REGISTRY.values())[enum][0])
-        if "als" in list(SCANNER_REGISTRY.values())[enum][0]:
-            if als_items == []:
-                als_items.extend([("", "ALS Scanners", "")])
-            else:
-                # Format: (identifier, display name, description)
-                als_items.append((scanner, scanner, ""))
-
-        elif "tls" in list(SCANNER_REGISTRY.values())[enum][0]:
-            if tls_items == []:
-                tls_items.extend([("", "TLS/MLS Scanners", "")])
-            else:
-                # Format: (identifier, display name, description)
-                tls_items.append((scanner, scanner, ""))
+    for scanner, scanner_definition in SCANNER_REGISTRY.items():
+        scanner_xml_path, scanner_id = scanner_definition
+        item = (scanner, scanner, scanner_id)
+        if "als" in scanner_xml_path:
+            als_items.append(item)
+        elif "tls" in scanner_xml_path:
+            tls_items.append(item)
                 
-    all_items.extend(als_items)
-    all_items.extend(tls_items)
+    if als_items:
+        all_items.append(("", "ALS Scanners", ""))
+        all_items.extend(als_items)
+    if tls_items:
+        all_items.append(("", "TLS/MLS Scanners", ""))
+        all_items.extend(tls_items)
+
+    if not all_items:
+        return [('NONE', "No Scanners Found", "")]
     
     return all_items
+
+
+def get_scanner_definition_path(root_path, scanner_key):
+    """Return the XML path and scanner id for a predefined scanner key."""
+    if not root_path or scanner_key not in SCANNER_REGISTRY:
+        return None, None
+
+    scanner_xml_path, scanner_id = SCANNER_REGISTRY[scanner_key]
+    return os.path.join(bpy.path.abspath(root_path), "python/helios", scanner_xml_path), scanner_id
+
+
+def get_scanner_definition(root_path, scanner_key):
+    """Load the scanner XML element for the selected predefined scanner."""
+    scanner_path, scanner_id = get_scanner_definition_path(root_path, scanner_key)
+    if not scanner_path or not os.path.exists(scanner_path):
+        return None
+
+    try:
+        xml_root = ET.parse(scanner_path).getroot()
+    except Exception as e:
+        print(f"Error parsing scanner XML: {e}")
+        return None
+
+    for scanner in xml_root.findall(".//scanner"):
+        if scanner.get("id") == scanner_id:
+            return scanner
+
+    return None
+
+
+def parse_scanner_number_list(value):
+    """Parse comma, semicolon, or whitespace separated numeric XML values."""
+    if not value:
+        return []
+
+    numbers = []
+    for item in re.split(r"[,;\s]+", value.strip()):
+        if not item:
+            continue
+        try:
+            numbers.append(float(item))
+        except ValueError:
+            continue
+    return numbers
+
+
+def get_scanner_profile_info(root_path, scanner_key):
+    """Return display metadata for the selected scanner profile."""
+    scanner_path, scanner_id = get_scanner_definition_path(root_path, scanner_key)
+    if scanner_id is None:
+        return None
+
+    scanner = get_scanner_definition(root_path, scanner_key)
+    family = "ALS" if scanner_path and "scanners_als" in scanner_path else "TLS/MLS"
+    name = scanner.get("name") if scanner is not None else scanner_id
+    optics = scanner.get("optics") if scanner is not None else None
+
+    return {
+        "id": scanner_id,
+        "name": name or scanner_id,
+        "family": family,
+        "optics": optics or "unknown",
+    }
+
+
+def apply_scanner_profile_to_scene(scene, scanner_key):
+    """Populate scanner settings from the selected predefined scanner XML."""
+    scanner = get_scanner_definition(scene.helios_root, scanner_key)
+    if scanner is None:
+        return False
+
+    pulse_freqs = parse_scanner_number_list(scanner.get("pulseFreqs_Hz"))
+    if pulse_freqs:
+        scene.scannerStgs_pulse_freq = int(pulse_freqs[0])
+
+    if scanner.get("beamDivergence_rad"):
+        scene.scannerStgs_beam_divergence_angle = float(scanner.get("beamDivergence_rad"))
+
+    if scanner.get("headRotatePerSecMax_deg"):
+        scene.scannerStgs_head_rotation = float(scanner.get("headRotatePerSecMax_deg"))
+
+    if scanner.get("scanFreqMax_Hz"):
+        scene.scannerStgs_scan_freq = float(scanner.get("scanFreqMax_Hz"))
+
+    if scanner.get("scanAngleEffectiveMax_deg") or scanner.get("scanAngleMax_deg"):
+        scan_angle = float(scanner.get("scanAngleEffectiveMax_deg") or scanner.get("scanAngleMax_deg"))
+        scene.scannerStgs_scan_angle = scan_angle
+        scene.scannerStgs_min_vertical_angle = -scan_angle
+        scene.scannerStgs_max_vertical_angle = scan_angle
+
+    if scanner.get("angle1_deg") and scanner.get("angle2_deg"):
+        angle1 = float(scanner.get("angle1_deg"))
+        angle2 = float(scanner.get("angle2_deg"))
+        scene.scannerStgs_min_vertical_angle = min(angle1, angle2)
+        scene.scannerStgs_max_vertical_angle = max(angle1, angle2)
+        scene.scannerStgs_scan_angle = max(abs(angle1), abs(angle2))
+
+    return True
+
+
+def clear_scanner_fov_previews():
+    """Remove all generated scanner FOV preview objects."""
+    removed = 0
+    for obj in list(bpy.data.objects):
+        if obj.get(SCANNER_FOV_PREVIEW_PROP):
+            mesh = obj.data if obj.type == 'MESH' else None
+            bpy.data.objects.remove(obj, do_unlink=True)
+            if mesh is not None and mesh.users == 0:
+                bpy.data.meshes.remove(mesh)
+            removed += 1
+
+    return removed
+
+
+def get_scanner_fov_preview_material():
+    """Return a reusable transparent material for scanner FOV previews."""
+    material = bpy.data.materials.get(SCANNER_FOV_PREVIEW_MATERIAL)
+    if material is None:
+        material = bpy.data.materials.new(SCANNER_FOV_PREVIEW_MATERIAL)
+
+    material.diffuse_color = (0.1, 0.55, 1.0, 0.22)
+    material.use_nodes = True
+    material.blend_method = 'BLEND'
+    material.show_transparent_back = True
+
+    bsdf = material.node_tree.nodes.get("Principled BSDF")
+    if bsdf is not None:
+        if "Base Color" in bsdf.inputs:
+            bsdf.inputs["Base Color"].default_value = (0.1, 0.55, 1.0, 0.22)
+        if "Alpha" in bsdf.inputs:
+            bsdf.inputs["Alpha"].default_value = 0.22
+
+    return material
+
+
+def get_platform_scanner_origin(platform_obj):
+    """Return the approximate scanner origin for a platform preview object."""
+    origin = platform_obj.location.copy()
+    if platform_obj.name.lower().startswith("platform_tripod"):
+        origin.z += 1.5
+    return origin
+
+
+def scanner_direction_from_angles(horizontal_deg, vertical_deg, distance):
+    """Convert HELIOS horizontal and vertical angle conventions to a vector."""
+    horizontal_rad = math.radians(horizontal_deg)
+    vertical_rad = math.radians(max(-89.0, min(89.0, vertical_deg)))
+    horizontal_distance = distance * math.cos(vertical_rad)
+
+    return Vector((
+        -math.sin(horizontal_rad) * horizontal_distance,
+        math.cos(horizontal_rad) * horizontal_distance,
+        math.sin(vertical_rad) * distance,
+    ))
+
+
+def build_scanner_fov_mesh_data(scene, origin):
+    """Create vertices, edges, and faces for the current scanner FOV preview."""
+    distance = max(0.1, scene.scannerFov_preview_range)
+    start_angle = scene.scannerStgs_rotation_start_angle
+    stop_angle = scene.scannerStgs_rotation_stop_angle
+    span = stop_angle - start_angle
+
+    if span <= 0:
+        span += 360.0
+    span = min(span, 360.0)
+
+    is_full_rotation = span >= 359.9
+    segment_count = max(2, min(72, int(span / 10.0) + 2))
+    if is_full_rotation:
+        angles = [start_angle + (360.0 * index / segment_count) for index in range(segment_count + 1)]
+    else:
+        angles = [start_angle + (span * index / (segment_count - 1)) for index in range(segment_count)]
+
+    min_vertical = scene.scannerStgs_min_vertical_angle
+    max_vertical = scene.scannerStgs_max_vertical_angle
+    vertices = [tuple(origin)]
+    edges = []
+    faces = []
+
+    for angle in angles:
+        lower = origin + scanner_direction_from_angles(angle, min_vertical, distance)
+        upper = origin + scanner_direction_from_angles(angle, max_vertical, distance)
+        vertices.append(tuple(lower))
+        vertices.append(tuple(upper))
+
+    for index in range(len(angles) - 1):
+        lower_a = 1 + index * 2
+        upper_a = lower_a + 1
+        lower_b = lower_a + 2
+        upper_b = lower_b + 1
+        faces.append((lower_a, lower_b, upper_b, upper_a))
+        edges.extend([(lower_a, lower_b), (upper_a, upper_b)])
+
+    for index in range(len(angles)):
+        lower = 1 + index * 2
+        upper = lower + 1
+        edges.append((lower, upper))
+
+    if not is_full_rotation:
+        edges.extend([(0, 1), (0, 2), (0, len(vertices) - 2), (0, len(vertices) - 1)])
+        faces.append((0, 1, 2))
+        faces.append((0, len(vertices) - 1, len(vertices) - 2))
+
+    return vertices, edges, faces
+
+
+def refresh_scanner_fov_previews(context):
+    """Rebuild scanner FOV previews for visible platform objects."""
+    scene = context.scene
+    clear_scanner_fov_previews()
+
+    if not getattr(scene, "scannerFov_preview_enabled", False):
+        return 0
+
+    material = get_scanner_fov_preview_material()
+    platform_objects = [
+        obj for obj in context.view_layer.objects
+        if obj.visible_get() and obj.name.lower().startswith("platform_")
+    ]
+
+    for platform_obj in platform_objects:
+        origin = get_platform_scanner_origin(platform_obj)
+        vertices, edges, faces = build_scanner_fov_mesh_data(scene, origin)
+        mesh = bpy.data.meshes.new(f"{platform_obj.name}_scanner_fov_preview_mesh")
+        mesh.from_pydata(vertices, edges, faces)
+        mesh.update()
+
+        preview = bpy.data.objects.new(f"{platform_obj.name}_Scanner_FOV", mesh)
+        preview.data.materials.append(material)
+        preview.show_wire = True
+        preview.show_in_front = True
+        preview.hide_render = True
+        preview[SCANNER_FOV_PREVIEW_PROP] = True
+        preview[SCANNER_FOV_PREVIEW_PLATFORM_PROP] = platform_obj.name
+        context.scene.collection.objects.link(preview)
+        preview.select_set(False)
+
+    return len(platform_objects)
+
+
+def is_scanner_fov_preview_object(obj):
+    """Return whether an object was generated as scanner FOV preview."""
+    return bool(obj.get(SCANNER_FOV_PREVIEW_PROP))
 
 
 def parse_scene_part(part):

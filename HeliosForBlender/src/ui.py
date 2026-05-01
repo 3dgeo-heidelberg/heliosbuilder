@@ -41,32 +41,30 @@ class HELIOS_Scene_SubPanel(bpy.types.Panel):
         layout.operator(ImportSceneOperator.bl_idname, text="Import scene from XML", icon='FILE_FOLDER')
 
 class HELIOS_Scanner_SubPanel(bpy.types.Panel):
-    bl_label = "Scanner Configuration"  # This text appears next to the arrow
+    bl_label = "Scanner"  # This text appears next to the arrow
     bl_idname = "VIEW3D_PT_HELIOS_Scanner"
     bl_parent_id = "VIEW3D_PT_HELIOS"    # This creates the arrow link
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_options = {'DEFAULT_CLOSED'}     # The arrow starts closed
 
     def draw(self, context):
         layout = self.layout
         scene = context.scene
 
-        if scene.helios_root == "" or scene.helios_platform_type is None:
+        if scene.helios_root == "":
             layout.label(text="")
             return
 
         col = layout.column(align=True)
-        # Rotation Settings Group
-        col.prop(scene, "scannerStgs_name", text="Scanner")
-        col.separator()
-        col.label(text="Rotation & angles:")
+        col.prop(scene, "scannerStgs_name", text="Profile")
 
-        row = col.row(align=True)
-        row_split = row.split(factor=0.9, align=True)
-        left_side = row_split.row(align=True)
-        left_side.prop(scene, "scannerStgs_head_rotation", text="Head rotation")
-        row_split.label(text="°/s")
+        scanner_info = get_scanner_profile_info(scene.helios_root, scene.scannerStgs_name)
+        if scanner_info is not None:
+            col.label(text=f"Type: {scanner_info['name']}")
+            col.label(text=f"Family: {scanner_info['family']} | Optics: {scanner_info['optics']}")
+
+        col.separator()
+        col.label(text="Horizontal orientation:")
 
         row = col.row(align=True)
         row_split = row.split(factor=0.9, align=True)
@@ -74,10 +72,60 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
         left_side.prop(scene, "scannerStgs_rotation_start_angle", text="Start")
         left_side.prop(scene, "scannerStgs_rotation_stop_angle", text="Stop")
         row_split.label(text="   °")
+
+        col.label(text="Vertical orientation:")
+
+        row = col.row(align=True)
+        row_split = row.split(factor=0.9, align=True)
+        left_side = row_split.row(align=True)
+        left_side.prop(scene, "scannerStgs_min_vertical_angle", text="Min")
+        left_side.prop(scene, "scannerStgs_max_vertical_angle", text="Max")
+        row_split.label(text="   °")
+
+        row = col.row(align=True)
+        row.operator(SetRotationAnglesFromSelectionOperator.bl_idname, text="Set angles from selection", icon='GRID')
+
         col.separator()
-        
-        # Laser Settings Group
+        col.prop(scene, "scannerFov_preview_enabled", text="Show FOV preview")
+
+        if scene.scannerFov_preview_enabled:
+            row = col.row(align=True)
+            row_split = row.split(factor=0.9, align=True)
+            left_side = row_split.row(align=True)
+            left_side.prop(scene, "scannerFov_preview_range", text="Range")
+            row_split.label(text="m")
+
+        row = col.row(align=True)
+        row.operator(UpdateScannerFOVPreviewOperator.bl_idname, text="Update FOV preview", icon='HIDE_OFF')
+        row.operator(ClearScannerFOVPreviewOperator.bl_idname, text="", icon='TRASH')
+
+
+class HELIOS_Scanner_Advanced_SubPanel(bpy.types.Panel):
+    bl_label = "Advanced Scanner Settings"
+    bl_idname = "VIEW3D_PT_HELIOS_Scanner_Advanced"
+    bl_parent_id = "VIEW3D_PT_HELIOS"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw(self, context):
+        layout = self.layout
+        scene = context.scene
+
+        if scene.helios_root == "" or scene.scannerStgs_name == "":
+            layout.label(text="")
+            return
+
         col = layout.column(align=True)
+        col.label(text="Rotation:")
+
+        row = col.row(align=True)
+        row_split = row.split(factor=0.9, align=True)
+        left_side = row_split.row(align=True)
+        left_side.prop(scene, "scannerStgs_head_rotation", text="Head rotation")
+        row_split.label(text="°/s")
+
+        col.separator()
         col.label(text="Laser properties:")
 
         row = col.row(align=True)
@@ -91,20 +139,7 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
         left_side = row_split.row(align=True)
         left_side.prop(scene, "scannerStgs_scan_angle", text="Scan angle")
         row_split.label(text="   °")
-
-        row = col.row(align=True)
-        row_split = row.split(factor=0.9, align=True)
-        left_side = row_split.row(align=True)
-        left_side.prop(scene, "scannerStgs_min_vertical_angle", text="Min vertical angle")
-        row_split.label(text="   °")
-
-        row = col.row(align=True)
-        row_split = row.split(factor=0.9, align=True)
-        left_side = row_split.row(align=True)
-        left_side.prop(scene, "scannerStgs_max_vertical_angle", text="Max vertical angle")
-        row_split.label(text="   °")
         
-        # Frequency and Resolution
         col.separator()
         row = col.row(align=True)
         row_split = row.split(factor=0.9, align=True)
@@ -157,12 +192,6 @@ class HELIOS_Platform_SubPanel(bpy.types.Panel):
             row.scale_y = 1.2
             row.separator(factor=1.0)
             op_text = row.operator(ImportPlatformOperator.bl_idname, text="Add tripod")
-            row.separator(factor=1.0)
-            # Add button to set start and stop angles automatically based on the scanner and selected objects in the scene
-            row = layout.row(align=True)
-            row.scale_y = 1.2
-            row.separator(factor=1.0)
-            row.operator(SetRotationAnglesFromSelectionOperator.bl_idname, text="Set angles from selection", icon='GRID')
             row.separator(factor=1.0)
             op_text.source = "STATIC"
         else:# "LINEARPATH" in scene.helios_platform_type:
