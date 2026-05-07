@@ -65,6 +65,23 @@ def update_scanner_fov_preview(self, context):
         clear_scanner_fov_previews()
 
 
+def should_refresh_scanner_fov_preview_for_scene(scene):
+    """Return whether the frame-change handler should rebuild the FOV preview."""
+    return bool(
+        scene
+        and getattr(scene, "scannerFov_preview_enabled", False)
+        and getattr(scene, "platform_mode", "").upper() in {"MLS", "ALS"}
+    )
+
+
+@persistent
+def refresh_scanner_fov_preview_on_frame_change(scene, *_args):
+    if not should_refresh_scanner_fov_preview_for_scene(scene):
+        return
+
+    refresh_scanner_fov_previews(bpy.context)
+
+
 @persistent
 def restore_helios_root_after_load(_dummy):
     sync_persisted_helios_root_to_scenes()
@@ -122,6 +139,9 @@ def register():
     if restore_helios_root_after_load not in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.append(restore_helios_root_after_load)
 
+    if refresh_scanner_fov_preview_on_frame_change not in bpy.app.handlers.frame_change_post:
+        bpy.app.handlers.frame_change_post.append(refresh_scanner_fov_preview_on_frame_change)
+
     sync_persisted_helios_root_to_scenes()
     
     scene.helios_platform_type = EnumProperty(
@@ -169,7 +189,7 @@ def register():
     scene.scannerStgs_rotation_start_angle = FloatProperty(name="Rotation Start Angle", default=0, update=update_scanner_settings, description="Angles to start and stop scanner head rotation to define the horizontal FOV. The angle is counted *counter-clockwise from the positive y-Axis (= 0°). In contrast to a geodetic interpretation, we consider the y-Axis to be pointing North when working with georeferenced scene data, i.e., GeoTiff Inputs. Angles are assumed mathematically positive, i.e. going counter-clockwise, which is contrary to an azimuth value.")
     scene.scannerStgs_rotation_stop_angle = FloatProperty(name="Rotation Stop Angle", default=360, update=update_scanner_settings, description="Angles to start and stop scanner head rotation to define the horizontal FOV. The angle is counted *counter-clockwise from the positive y-Axis (= 0°). In contrast to a geodetic interpretation, we consider the y-Axis to be pointing North when working with georeferenced scene data, i.e., GeoTiff Inputs. Angles are assumed mathematically positive, i.e. going counter-clockwise, which is contrary to an azimuth value.")
     scene.scannerStgs_pulse_freq = IntProperty(name="Pulse Frequency", default=300000, update=update_scanner_settings, description="Pulse repetition frequency: number of laser pulses per second")
-    scene.scannerStgs_scan_angle = FloatProperty(name="Scan Angle", default=90, update=update_scanner_settings, description="(Vertical) half scan angle in degrees. A Scan Angle of 30 corresponds to ± 30° (60° swath)")
+    scene.scannerStgs_scan_angle = FloatProperty(name="Half Scan Angle", default=90, update=update_scanner_settings, description="(Vertical) half scan angle in degrees. A Scan Angle of 30 corresponds to ± 30° (60° swath)")
     scene.scannerStgs_min_vertical_angle = FloatProperty(name="Min Vertical Angle", default=-40, min=-90, max=90, update=update_scanner_settings, description="Independent minimum and maximum vertical scan angle. Can be positive or negative. Scan Angle=30 would correspond to 'Min Vertical Angle'=-30 and 'Max Vertical Angle' = 30")
     scene.scannerStgs_max_vertical_angle = FloatProperty(name="Max Vertical Angle", default=60, min=-90, max=90, update=update_scanner_settings, description="Independent minimum and maximum vertical scan angle. Can be positive or negative. Scan Angle=30 would correspond to 'Min Vertical Angle'=-30 and 'Max Vertical Angle' = 30")
     scene.scannerStgs_scan_freq = FloatProperty(name="Scan Frequency", default=200.0, update=update_scanner_settings, description="Number of scan lines per second")
@@ -250,6 +270,9 @@ def unregister():
 
     if restore_helios_root_after_load in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(restore_helios_root_after_load)
+
+    if refresh_scanner_fov_preview_on_frame_change in bpy.app.handlers.frame_change_post:
+        bpy.app.handlers.frame_change_post.remove(refresh_scanner_fov_preview_on_frame_change)
 
     del scene.helios_root
     del scene.helios_platform_type

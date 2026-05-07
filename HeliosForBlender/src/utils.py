@@ -624,7 +624,9 @@ def get_platform_scanner_origin(platform_obj):
     origin = platform_obj.location.copy()
     if platform_obj.name.lower().startswith("platform_tripod"):
         origin.z += 1.5
-    return origin
+    yaw = platform_obj.rotation_euler.z * 180.0 / math.pi
+
+    return origin, yaw
 
 
 def scanner_direction_from_angles(horizontal_deg, vertical_deg, distance):
@@ -640,11 +642,11 @@ def scanner_direction_from_angles(horizontal_deg, vertical_deg, distance):
     ))
 
 
-def build_scanner_fov_mesh_data(scene, origin):
+def build_scanner_fov_mesh_data(scene, origin, yaw_deg):
     """Create vertices, edges, and faces for the current scanner FOV preview."""
     distance = max(0.1, scene.scannerFov_preview_range)
-    start_angle = scene.scannerStgs_rotation_start_angle
-    stop_angle = scene.scannerStgs_rotation_stop_angle
+    start_angle = scene.scannerStgs_rotation_start_angle + yaw_deg
+    stop_angle = scene.scannerStgs_rotation_stop_angle + yaw_deg
     span = stop_angle - start_angle
 
     if span <= 0:
@@ -700,19 +702,22 @@ def refresh_scanner_fov_previews(context):
         return 0
 
     material = get_scanner_fov_preview_material()
-    platform_objects = [
-        obj for obj in context.view_layer.objects
-        if obj.visible_get() and obj.name.lower().startswith("platform_")
-    ]
+    platform_objects = []
+    for obj in context.view_layer.objects:
+        try:
+            if obj.visible_get() and "platform_" in obj.name.lower():
+                    platform_objects.append(obj)
+        except AttributeError:
+            pass    
 
     for platform_obj in platform_objects:
-        origin = get_platform_scanner_origin(platform_obj)
-        vertices, edges, faces = build_scanner_fov_mesh_data(scene, origin)
-        mesh = bpy.data.meshes.new(f"{platform_obj.name}_scanner_fov_preview_mesh")
+        origin, yaw_deg = get_platform_scanner_origin(platform_obj)
+        vertices, edges, faces = build_scanner_fov_mesh_data(scene, origin, yaw_deg)
+        mesh = bpy.data.meshes.new(f"scanner_fov_{platform_obj.name}_preview_mesh")
         mesh.from_pydata(vertices, edges, faces)
         mesh.update()
 
-        preview = bpy.data.objects.new(f"{platform_obj.name}_Scanner_FOV", mesh)
+        preview = bpy.data.objects.new(f"Scanner_FOV_{platform_obj.name}", mesh)
         preview.data.materials.append(material)
         preview.show_wire = True
         preview.show_in_front = True

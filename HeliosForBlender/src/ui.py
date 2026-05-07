@@ -95,9 +95,9 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
             left_side.prop(scene, "scannerFov_preview_range", text="Range")
             row_split.label(text="m")
 
-        row = col.row(align=True)
-        row.operator(UpdateScannerFOVPreviewOperator.bl_idname, text="Update FOV preview", icon='HIDE_OFF')
-        row.operator(ClearScannerFOVPreviewOperator.bl_idname, text="", icon='TRASH')
+        # row = col.row(align=True)
+        # row.operator(UpdateScannerFOVPreviewOperator.bl_idname, text="Update FOV preview", icon='HIDE_OFF')
+        # row.operator(ClearScannerFOVPreviewOperator.bl_idname, text="", icon='TRASH')
 
 
 class HELIOS_Scanner_Advanced_SubPanel(bpy.types.Panel):
