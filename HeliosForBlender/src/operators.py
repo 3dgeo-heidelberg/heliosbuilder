@@ -190,7 +190,7 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
     bl_label = "Import platform"
     bl_options = {'REGISTER', 'UNDO'}
 
-    filter_glob: StringProperty(default="*.txt;*.csv", options={'HIDDEN'})
+    filter_glob: StringProperty(default="*.txt;*.csv;*.trj", options={'HIDDEN'})
     source: StringProperty(options={'HIDDEN'})
     filepath: bpy.props.StringProperty(subtype="FILE_PATH")
 
@@ -263,52 +263,78 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
             last_frame = 1
             with open(self.filepath, 'r') as file:
                 reader = csv.reader(file)
-                for enum, row in enumerate(reader):
-                    item = scene.waypoints.add()
-                    item.co = [float(row[0]), float(row[1]), float(row[2])]
+                if self.filepath.lower().endswith('.trj'):
+                    # example of .trj file format (time in seconds, position in meters, angles in degrees):
+                    # #TIME_COLUMN: 0
+                    # #HEADER: "t", "roll", "pitch", "yaw", "x", "y", "z"
+                    # 0.000000,0.000000,0.000000,-90.000000,0.000000,0.000000,0.000000
+                    # 0.041667,0.000000,0.000000,-90.000000,0.000000,0.000000,0.000000
+                    # 0.083333,0.000000,0.000000,-90.000000,0.099010,0.000000,-0.008662
+                    # 0.125000,0.000000,0.000000,-90.000000,0.198020,0.000000,-0.017324
+                    # 0.166667,0.000000,0.000000,-90.000000,0.297030,0.000000,-0.025987
+                    # 0.208333,0.000000,0.000000,-90.000000,0.396040,0.000000,-0.034649
+                    # ...
+                    
+                    for enum, row in enumerate(reader):
+                        if row[0].startswith("#"):
+                            continue
+                        t = float(row[0])
+                        x, y, z = map(float, row[4:7])
+                        roll, pitch, yaw = map(math.radians, map(float, row[1:4]))
+                        target_frame = current_frame + (t * fps)
+                        obj.location = (x, y, z)
+                        obj.rotation_euler = (roll, pitch, yaw)
+                        obj.keyframe_insert(data_path="location", frame=int(target_frame))
+                        obj.keyframe_insert(data_path="rotation_euler", frame=int(target_frame))
+                        last_frame = int(target_frame)
+                else:
 
-                    if enum == 0:
-                        # Initialize starting point
-                        x0, y0, z0 = map(float, row[:3])
-                    x1, y1, z1 = map(float, row[:3])
+                    for enum, row in enumerate(reader):
+                        item = scene.waypoints.add()
+                        item.co = [float(row[0]), float(row[1]), float(row[2])]
 
-                    dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
-                    dist = math.sqrt(dx**2 + dy**2 + dz**2)
+                        if enum == 0:
+                            # Initialize starting point
+                            x0, y0, z0 = map(float, row[:3])
+                        x1, y1, z1 = map(float, row[:3])
 
-                    if dist > 0:
-                        # Total frames for this specific segment
-                        segment_frames = (dist / speed) * fps
-                        
-                        # Orientation (calculated once per segment to look forward)
-                        yaw = math.atan2(dy, dx)
-                        pitch = -math.asin(dz / dist)
-                        
-                        # Loop to create intermediate keyframes
-                        sub_steps = max(int(segment_frames), 1)  # Ensure at least one step
-                        for i in range(1, sub_steps + 1):
-                            # t is a value from 0.0 to 1.0 (the "percentage" of the path)
-                            t = i / sub_steps
+                        dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
+                        dist = math.sqrt(dx**2 + dy**2 + dz**2)
+
+                        if dist > 0:
+                            # Total frames for this specific segment
+                            segment_frames = (dist / speed) * fps
                             
-                            # Interpolated position: Start + (Total_Difference * percentage)
-                            interp_x = x0 + (dx * t)
-                            interp_y = y0 + (dy * t)
-                            interp_z = z0 + (dz * t)
+                            # Orientation (calculated once per segment to look forward)
+                            yaw = math.atan2(dy, dx)
+                            pitch = -math.asin(dz / dist)
                             
-                            # Calculate the specific frame for this sub-step
-                            target_frame = current_frame + (segment_frames * t)
-                            
-                            obj.location = (interp_x, interp_y, interp_z)
-                            obj.rotation_euler = (0.0, pitch, yaw)
+                            # Loop to create intermediate keyframes
+                            sub_steps = max(int(segment_frames), 1)  # Ensure at least one step
+                            for i in range(1, sub_steps + 1):
+                                # t is a value from 0.0 to 1.0 (the "percentage" of the path)
+                                t = i / sub_steps
+                                
+                                # Interpolated position: Start + (Total_Difference * percentage)
+                                interp_x = x0 + (dx * t)
+                                interp_y = y0 + (dy * t)
+                                interp_z = z0 + (dz * t)
+                                
+                                # Calculate the specific frame for this sub-step
+                                target_frame = current_frame + (segment_frames * t)
+                                
+                                obj.location = (interp_x, interp_y, interp_z)
+                                obj.rotation_euler = (0.0, pitch, yaw)
 
-                            obj.keyframe_insert(data_path="location", frame=int(target_frame))
-                            obj.keyframe_insert(data_path="rotation_euler", frame=int(target_frame))
+                                obj.keyframe_insert(data_path="location", frame=int(target_frame))
+                                obj.keyframe_insert(data_path="rotation_euler", frame=int(target_frame))
 
-                        # Advance the master frame counter
-                        current_frame += segment_frames
+                            # Advance the master frame counter
+                            current_frame += segment_frames
 
-                    # Update starting point for next segment
-                    x0, y0, z0 = x1, y1, z1
-                    last_frame = int(current_frame)
+                        # Update starting point for next segment
+                        x0, y0, z0 = x1, y1, z1
+                        last_frame = int(current_frame)
             
             # Set all keyframe interpolations to linear
             try:
