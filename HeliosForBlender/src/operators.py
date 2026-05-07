@@ -306,7 +306,7 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
                             segment_frames = (dist / speed) * fps
                             
                             # Orientation (calculated once per segment to look forward)
-                            yaw = math.atan2(dy, dx)
+                            yaw = math.atan2(dy, dx) - math.pi / 2
                             pitch = -math.asin(dz / dist)
                             
                             # Loop to create intermediate keyframes
