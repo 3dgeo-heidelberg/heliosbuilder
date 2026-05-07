@@ -341,7 +341,11 @@ class SetRotationAnglesFromSelectionOperator(bpy.types.Operator):
         scene = context.scene
         
         # 1. Validation
-        platform_objs = [obj for obj in context.selected_objects if "platform_" in obj.name.lower()]
+        platform_objs = [
+            obj for obj in context.selected_objects
+            if "platform_" in obj.name.lower()
+            and not helios_utils.is_scanner_fov_preview_object(obj)
+        ]
         if not platform_objs:
             self.report({'ERROR'}, "Select a platform object.")
             return {'CANCELLED'}
@@ -351,7 +355,12 @@ class SetRotationAnglesFromSelectionOperator(bpy.types.Operator):
             origin = platform_obj.location+Vector((0, 0, 1.5)) # Tripod height offset
         else: # TODO: check in the platform XML for the offsets and add them in the platoform properties when importing them
             origin = platform_obj.location
-        targets = [obj for obj in context.selected_objects if obj != platform_obj and obj.type == 'MESH']
+        targets = [
+            obj for obj in context.selected_objects
+            if obj != platform_obj
+            and obj.type == 'MESH'
+            and not helios_utils.is_scanner_fov_preview_object(obj)
+        ]
         
         if not targets:
             self.report({'ERROR'}, "No target objects selected.")
@@ -431,12 +440,18 @@ class ScannerSettingsToPlatformOperator(bpy.types.Operator):
     def execute(self, context):
         scene = context.scene
         # Get all the selected platforms object
-        selected_platform_objs = [obj for obj in context.selected_objects if obj.name.lower().startswith("platform_")]
+        selected_platform_objs = [
+            obj for obj in context.selected_objects
+            if obj.name.lower().startswith("platform_")
+            and not helios_utils.is_scanner_fov_preview_object(obj)
+        ]
         if not selected_platform_objs:
-            return
+            if getattr(scene, "scannerFov_preview_enabled", False):
+                helios_utils.refresh_scanner_fov_previews(context)
+            return {'FINISHED'}
         
         for obj in context.selected_objects:
-            if obj.name.lower().startswith("platform_"):
+            if obj.name.lower().startswith("platform_") and not helios_utils.is_scanner_fov_preview_object(obj):
                 # Update custom properties
                 try:
                     obj["waypoints"] = [list([item.co[0], item.co[1], item.co[2]]) for item in scene.waypoints]
@@ -457,6 +472,57 @@ class ScannerSettingsToPlatformOperator(bpy.types.Operator):
                 #obj["scannerStgs_name"] = dict_scanners[scene.scannerStgs_name.lower()]
                 obj["scannerStgs_name"] = scene.scannerStgs_name
                 obj["helios_platform_type"] = scene.helios_platform_type
+
+        if getattr(scene, "scannerFov_preview_enabled", False):
+            helios_utils.refresh_scanner_fov_previews(context)
+
+        return {'FINISHED'}
+
+
+class UpdateScannerFOVPreviewOperator(bpy.types.Operator):
+    """Create or refresh the scanner field-of-view preview."""
+
+    bl_idname = "wm.update_scanner_fov_preview"
+    bl_label = "Update Scanner FOV Preview"
+
+    def execute(self, context):
+        scene = context.scene
+        if scene.scannerFov_preview_enabled:
+            preview_count = helios_utils.refresh_scanner_fov_previews(context)
+        else:
+            scene.scannerFov_preview_enabled = True
+            preview_count = len([
+                obj for obj in scene.objects
+                if helios_utils.is_scanner_fov_preview_object(obj)
+            ])
+
+        if preview_count == 0:
+            self.report({'WARNING'}, "No visible platform found for the scanner FOV preview.")
+        else:
+            self.report({'INFO'}, f"Scanner FOV preview updated for {preview_count} platform(s).")
+        return {'FINISHED'}
+
+
+class ClearScannerFOVPreviewOperator(bpy.types.Operator):
+    """Remove generated scanner field-of-view previews."""
+
+    bl_idname = "wm.clear_scanner_fov_preview"
+    bl_label = "Clear Scanner FOV Preview"
+
+    def execute(self, context):
+        scene = context.scene
+        removed = len([
+            obj for obj in scene.objects
+            if helios_utils.is_scanner_fov_preview_object(obj)
+        ])
+        if scene.scannerFov_preview_enabled:
+            scene.scannerFov_preview_enabled = False
+        else:
+            removed = helios_utils.clear_scanner_fov_previews()
+
+        self.report({'INFO'}, f"Removed {removed} scanner FOV preview object(s).")
+        return {'FINISHED'}
+
 
 class CreateHeliosScriptOperator(bpy.types.Operator):
     """
@@ -482,13 +548,21 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
             return {'CANCELLED'}
 
         # Check if user selected objects for the scene
-        selected_objs = [obj for obj in bpy.context.selected_objects if obj.type == 'MESH']
+        selected_objs = [
+            obj for obj in bpy.context.selected_objects
+            if obj.type == 'MESH'
+            and not helios_utils.is_scanner_fov_preview_object(obj)
+        ]
         if not selected_objs:
             self.report({'ERROR'}, "No selected objects to export a scene...")
             return {'CANCELLED'}
         
         # Check if there is a platform in the scene
-        platform_objects = [obj for obj in context.view_layer.objects if "platform_" in obj.name.lower()]
+        platform_objects = [
+            obj for obj in context.view_layer.objects
+            if "platform_" in obj.name.lower()
+            and not helios_utils.is_scanner_fov_preview_object(obj)
+        ]
         if not platform_objects:
             self.report({'ERROR'}, "No platform found in the scene...")
             return {'CANCELLED'}
@@ -512,7 +586,11 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
         different_scannerStgs = False
         platform_objects = []
         for obj in context.view_layer.objects:
-            if "platform_" in obj.name.lower() and obj.visible_get():
+            if (
+                "platform_" in obj.name.lower()
+                and obj.visible_get()
+                and not helios_utils.is_scanner_fov_preview_object(obj)
+            ):
                 platform_objects.append(obj)
 
         for platform_object in platform_objects:
