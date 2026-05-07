@@ -638,15 +638,20 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 obj_name = bpy.path.clean_name(obj.name)
                 file_path = os.path.join(export_dir, f"{obj_name}.obj")
 
-                bpy.ops.wm.obj_export(
-                    filepath=file_path,
-                    export_selected_objects=True,
-                    apply_modifiers=True,
-                    export_materials=True,
-                    export_triangulated_mesh=True,
-                    up_axis='Z',
-                    forward_axis='Y'
-                )
+                temporary_material = helios_utils.ensure_export_material_for_helios_object_settings(obj)
+                try:
+                    bpy.ops.wm.obj_export(
+                        filepath=file_path,
+                        export_selected_objects=True,
+                        apply_modifiers=True,
+                        export_materials=True,
+                        export_triangulated_mesh=True,
+                        up_axis='Z',
+                        forward_axis='Y'
+                    )
+                    helios_utils.patch_obj_materials_with_helios_settings(file_path, obj)
+                finally:
+                    helios_utils.restore_temporary_export_material(obj, temporary_material)
             
             for obj in selected_objs:
                 obj.select_set(True)

@@ -86,6 +86,7 @@ def register():
     register_class(HELIOS_Scene_SubPanel)
     register_class(HELIOS_Scanner_SubPanel)
     register_class(HELIOS_Platform_SubPanel)
+    register_class(HELIOS_Material_SubPanel)
     register_class(HELIOS_Survey_SubPanel)
     register_class(HELIOS_ExportScript_SubPanel)
     register_class(CreateHeliosScriptOperator)
@@ -161,6 +162,68 @@ def register():
 
     scene.script_path = StringProperty(name="Script Path", default="", description="Path to save the generated HELIOS++ script")
 
+    bpy.types.Object.helios_material_enabled = BoolProperty(
+        name="Apply HELIOS material settings",
+        description="Write HELIOS material settings to all exported materials of this object",
+        default=False,
+    )
+    bpy.types.Object.helios_use_classification = BoolProperty(
+        name="Use classification",
+        description="Write a helios_classification value during export",
+        default=False,
+    )
+    bpy.types.Object.helios_classification = IntProperty(
+        name="Classification",
+        description="HELIOS/LAS classification value written to exported materials",
+        default=0,
+        min=0,
+        max=255,
+    )
+    bpy.types.Object.helios_use_reflectance = BoolProperty(
+        name="Use reflectance",
+        description="Write a helios_reflectance value during export",
+        default=False,
+    )
+    bpy.types.Object.helios_reflectance = FloatProperty(
+        name="Reflectance",
+        description="HELIOS reflectance value written to exported materials",
+        default=50.0,
+        min=0.0,
+        max=100.0,
+        precision=3,
+    )
+
+    bpy.types.Material.helios_material_enabled = BoolProperty(
+        name="Use HELIOS material settings",
+        description="Write HELIOS material settings for this material during export",
+        default=False,
+    )
+    bpy.types.Material.helios_use_classification = BoolProperty(
+        name="Use classification",
+        description="Write a helios_classification value during export",
+        default=False,
+    )
+    bpy.types.Material.helios_classification = IntProperty(
+        name="Classification",
+        description="HELIOS/LAS classification value written to this exported material",
+        default=0,
+        min=0,
+        max=255,
+    )
+    bpy.types.Material.helios_use_reflectance = BoolProperty(
+        name="Use reflectance",
+        description="Write a helios_reflectance value during export",
+        default=False,
+    )
+    bpy.types.Material.helios_reflectance = FloatProperty(
+        name="Reflectance",
+        description="HELIOS reflectance value written to this exported material",
+        default=50.0,
+        min=0.0,
+        max=100.0,
+        precision=3,
+    )
+
 def unregister():
     scene = bpy.types.Scene
 
@@ -191,6 +254,18 @@ def unregister():
 
     del scene.script_path
 
+    del bpy.types.Object.helios_material_enabled
+    del bpy.types.Object.helios_use_classification
+    del bpy.types.Object.helios_classification
+    del bpy.types.Object.helios_use_reflectance
+    del bpy.types.Object.helios_reflectance
+
+    del bpy.types.Material.helios_material_enabled
+    del bpy.types.Material.helios_use_classification
+    del bpy.types.Material.helios_classification
+    del bpy.types.Material.helios_use_reflectance
+    del bpy.types.Material.helios_reflectance
+
     unregister_class(ImportHeliosRootFolder)
     unregister_class(ImportSceneOperator)
     unregister_class(ImportPlatformOperator)
@@ -201,6 +276,7 @@ def unregister():
     unregister_class(HELIOS_Scene_SubPanel)
     unregister_class(HELIOS_Scanner_SubPanel)
     unregister_class(HELIOS_Platform_SubPanel)
+    unregister_class(HELIOS_Material_SubPanel)
     unregister_class(HELIOS_Survey_SubPanel)
     unregister_class(HELIOS_ExportScript_SubPanel)
     unregister_class(WaypointItem)

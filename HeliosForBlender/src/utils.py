@@ -18,6 +18,8 @@ NON_OBJ_SCENE_PART_LOADERS = SCENE_PART_LOADERS - {"objloader"}
 MAX_TERRAIN_PREVIEW_DIMENSION = 256
 MAX_VOXEL_PREVIEW_CELLS = 30000
 SCENE_PREVIEW_RECENTER_THRESHOLD = 10000.0
+HELIOS_MTL_KEYS = ("helios_reflectance", "helios_classification")
+HELIOS_OBJECT_SETTINGS_KEY = "__all__"
 
 _BBOX_QUERY_SCRIPT = """
 import json
@@ -218,6 +220,199 @@ def set_persisted_helios_root(context, root_path):
     preferences = get_addon_preferences(context)
     if preferences is not None:
         preferences.helios_root = root_path
+
+
+def format_helios_float(value):
+    """Format a numeric HELIOS material value without unnecessary noise."""
+    return f"{float(value):.10g}"
+
+
+def get_helios_material_settings(owner):
+    """Collect enabled HELIOS material settings from a Blender data block."""
+    if owner is None or not getattr(owner, "helios_material_enabled", False):
+        return {}
+
+    settings = {}
+    if getattr(owner, "helios_use_reflectance", False):
+        settings["helios_reflectance"] = format_helios_float(owner.helios_reflectance)
+    if getattr(owner, "helios_use_classification", False):
+        settings["helios_classification"] = str(int(owner.helios_classification))
+
+    return settings
+
+
+def has_helios_material_settings(owner):
+    """Return whether a Blender data block has settings to write to HELIOS."""
+    return bool(get_helios_material_settings(owner))
+
+
+def get_material_name_aliases(material):
+    """Return Blender/OBJ exporter material-name variants used for matching."""
+    if material is None:
+        return set()
+
+    names = {
+        material.name,
+        bpy.path.clean_name(material.name),
+        material.name.replace(" ", "_"),
+    }
+    return {name for name in names if name}
+
+
+def collect_helios_material_settings_for_object(obj):
+    """Build an exported-material-name map for one Blender object."""
+    settings_by_material_name = {}
+    object_settings = get_helios_material_settings(obj)
+    if object_settings:
+        settings_by_material_name[HELIOS_OBJECT_SETTINGS_KEY] = object_settings
+
+    for slot in obj.material_slots:
+        material_settings = get_helios_material_settings(slot.material)
+        if not material_settings:
+            continue
+
+        for material_name in get_material_name_aliases(slot.material):
+            settings_by_material_name[material_name] = material_settings
+
+    return settings_by_material_name
+
+
+def ensure_export_material_for_helios_object_settings(obj):
+    """Create a temporary material when object-level settings need one."""
+    if obj.type != 'MESH' or obj.data is None:
+        return None
+    if not has_helios_material_settings(obj):
+        return None
+    if obj.data.materials:
+        return None
+
+    material_name = f"HELIOS_{bpy.path.clean_name(obj.name)}" or "HELIOS_Material"
+    material = bpy.data.materials.new(material_name)
+    material.diffuse_color = (0.8, 0.8, 0.8, 1.0)
+    polygon_material_indices = [polygon.material_index for polygon in obj.data.polygons]
+    obj.data.materials.append(material)
+
+    for polygon in obj.data.polygons:
+        polygon.material_index = 0
+
+    return {
+        "material": material,
+        "polygon_material_indices": polygon_material_indices,
+    }
+
+
+def restore_temporary_export_material(obj, temporary_material):
+    """Undo ensure_export_material_for_helios_object_settings()."""
+    if temporary_material is None:
+        return
+
+    polygon_material_indices = temporary_material["polygon_material_indices"]
+    for polygon, material_index in zip(obj.data.polygons, polygon_material_indices):
+        polygon.material_index = material_index
+
+    material = temporary_material["material"]
+    material_index = obj.data.materials.find(material.name)
+    if material_index != -1:
+        obj.data.materials.pop(index=material_index)
+    if material.users == 0:
+        bpy.data.materials.remove(material)
+
+
+def get_obj_material_library_paths(obj_path):
+    """Return material-library paths referenced by an exported OBJ file."""
+    material_library_paths = []
+    obj_dir = os.path.dirname(obj_path)
+
+    if not os.path.exists(obj_path):
+        return material_library_paths
+
+    with open(obj_path, "r", encoding="utf-8", errors="ignore") as obj_file:
+        for line in obj_file:
+            stripped_line = line.strip()
+            if not stripped_line.startswith("mtllib "):
+                continue
+
+            material_library = stripped_line[len("mtllib "):].strip()
+            if material_library:
+                material_library_paths.append(os.path.join(obj_dir, material_library))
+
+    return material_library_paths
+
+
+def get_settings_for_mtl_material(material_name, settings_by_material_name):
+    """Resolve HELIOS settings for one exported MTL material block."""
+    settings = {}
+    settings.update(settings_by_material_name.get(material_name, {}))
+    settings.update(settings_by_material_name.get(HELIOS_OBJECT_SETTINGS_KEY, {}))
+    return settings
+
+
+def patch_mtl_file_with_helios_material_settings(mtl_path, settings_by_material_name):
+    """Write HELIOS-specific material settings into one exported MTL file."""
+    if not os.path.exists(mtl_path) or not settings_by_material_name:
+        return False
+
+    with open(mtl_path, "r", encoding="utf-8", errors="ignore") as mtl_file:
+        lines = mtl_file.read().splitlines()
+
+    patched_lines = []
+    current_material_name = None
+    changed = False
+
+    def append_helios_settings():
+        nonlocal changed
+        if current_material_name is None:
+            return
+
+        settings = get_settings_for_mtl_material(
+            current_material_name,
+            settings_by_material_name,
+        )
+        if not settings:
+            return
+
+        for key in HELIOS_MTL_KEYS:
+            if key in settings:
+                patched_lines.append(f"{key} {settings[key]}")
+                changed = True
+
+    for line in lines:
+        stripped_line = line.strip()
+        line_key = stripped_line.split(maxsplit=1)[0] if stripped_line else ""
+
+        if line_key == "newmtl":
+            append_helios_settings()
+            patched_lines.append(line)
+            current_material_name = stripped_line.split(maxsplit=1)[1] if " " in stripped_line else ""
+            continue
+
+        if current_material_name is not None and line_key in HELIOS_MTL_KEYS:
+            changed = True
+            continue
+
+        patched_lines.append(line)
+
+    append_helios_settings()
+
+    if changed:
+        with open(mtl_path, "w", encoding="utf-8", newline="\n") as mtl_file:
+            mtl_file.write("\n".join(patched_lines) + "\n")
+
+    return changed
+
+
+def patch_obj_materials_with_helios_settings(obj_path, obj):
+    """Patch all MTL libraries referenced by an exported OBJ for HELIOS."""
+    settings_by_material_name = collect_helios_material_settings_for_object(obj)
+    if not settings_by_material_name:
+        return []
+
+    patched_material_libraries = []
+    for mtl_path in get_obj_material_library_paths(obj_path):
+        if patch_mtl_file_with_helios_material_settings(mtl_path, settings_by_material_name):
+            patched_material_libraries.append(mtl_path)
+
+    return patched_material_libraries
 
 
 def get_platform_items(self, context):
