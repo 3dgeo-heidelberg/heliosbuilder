@@ -211,6 +211,55 @@ class HELIOS_Platform_SubPanel(bpy.types.Panel):
             op_file = row_split.operator(ImportPlatformOperator.bl_idname, text="File", icon='FILE_FOLDER')
             op_file.source = "WAYPOINTS_FILE"
 
+class HELIOS_Material_SubPanel(bpy.types.Panel):
+    bl_label = "Material Properties"
+    bl_idname = "VIEW3D_PT_HELIOS_Material"
+    bl_parent_id = "VIEW3D_PT_HELIOS"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw_helios_material_properties(self, layout, owner):
+        layout.prop(owner, "helios_material_enabled", text="Enable HELIOS export values")
+
+        col = layout.column(align=True)
+        col.enabled = owner.helios_material_enabled
+
+        row = col.row(align=True)
+        row.prop(owner, "helios_use_classification", text="Classification")
+        value = row.row(align=True)
+        value.enabled = owner.helios_use_classification
+        value.prop(owner, "helios_classification", text="")
+
+        row = col.row(align=True)
+        row.prop(owner, "helios_use_reflectance", text="Reflectance")
+        value = row.row(align=True)
+        value.enabled = owner.helios_use_reflectance
+        value.prop(owner, "helios_reflectance", text="")
+
+    def draw(self, context):
+        layout = self.layout
+        obj = context.object
+
+        if obj is None or obj.type != 'MESH':
+            layout.label(text="Select a mesh object.")
+            return
+
+        object_box = layout.box()
+        object_box.label(text=f"Object: {obj.name}")
+        object_box.label(text="Applies to every exported material of this object.")
+        self.draw_helios_material_properties(object_box, obj)
+
+        material = obj.active_material
+        if material is None:
+            layout.label(text="No active material on selected object.")
+            return
+
+        material_box = layout.box()
+        material_box.label(text=f"Material: {material.name}")
+        material_box.label(text="Used unless object-level values are enabled.")
+        self.draw_helios_material_properties(material_box, material)
+
 class HELIOS_Survey_SubPanel(bpy.types.Panel):
     bl_label = "Survey Configuration"  # This text appears next to the arrow
     bl_idname = "VIEW3D_PT_HELIOS_Survey"
