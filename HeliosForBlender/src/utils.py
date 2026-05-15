@@ -612,6 +612,7 @@ def apply_scanner_profile_to_scene(scene, scanner_key):
         scene.scannerStgs_min_vertical_angle = 0.0
         scene.scannerStgs_max_vertical_angle = 0.0
         scene.scannerStgs_scan_angle = fixed_cone_half_angle
+        scene.scannerStgs_max_duration = 2.0
 
     return True
 
@@ -664,7 +665,7 @@ def get_platform_scanner_origin(platform_obj):
 def scanner_direction_from_angles(horizontal_deg, vertical_deg, distance):
     """Convert HELIOS horizontal and vertical angle conventions to a vector."""
     horizontal_rad = math.radians(horizontal_deg)
-    vertical_rad = math.radians(max(-89.0, min(89.0, vertical_deg)))
+    vertical_rad = math.radians(max(-90.0, min(90.0, vertical_deg)))
     horizontal_distance = distance * math.cos(vertical_rad)
 
     return Vector((

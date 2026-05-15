@@ -90,6 +90,15 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
             left_side.prop(scene, "scannerStgs_max_vertical_angle", text="Max")
         row_split.label(text="   °")
 
+        if has_fixed_cone:
+            col.label(text="Scan duration:")
+            row = col.row(align=True)
+            row_split = row.split(factor=0.9, align=True)
+            left_side = row_split.row(align=True)
+            left_side.prop(scene, "scannerStgs_max_duration", text="Time")
+            row_split.label(text="   s")
+
+
         # Just a button to execute the tripod positioning without file import
         row = layout.row(align=True)
         row.scale_y = 1.2
@@ -105,7 +114,7 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
             row_split = row.split(factor=0.9, align=True)
             left_side = row_split.row(align=True)
             left_side.prop(scene, "scannerFov_preview_range", text="Range")
-            row_split.label(text="m")
+            row_split.label(text="   m")
 
         # row = col.row(align=True)
         # row.operator(UpdateScannerFOVPreviewOperator.bl_idname, text="Update FOV preview", icon='HIDE_OFF')
