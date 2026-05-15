@@ -244,6 +244,7 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
             return {'CANCELLED'}
         obj = imported_objs[0]
         obj["platform_mode"] = scene.platform_mode
+        obj["helios_platform_type"] = scene.helios_platform_type
 
         if scene.platform_mode == 'TLS':
             # For tripod, set position directly from user input
@@ -261,6 +262,7 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
             speed = scene.platform_speed    # m/s
             fps = scene.render.fps          # Frames per second
             last_frame = 1
+            obj["trj_file_file"] = self.filepath
             with open(self.filepath, 'r') as file:
                 reader = csv.reader(file)
                 if self.filepath.lower().endswith('.trj'):
@@ -280,6 +282,10 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
                             continue
                         t = float(row[0])
                         x, y, z = map(float, row[4:7])
+                        
+                        item = scene.waypoints.add()
+                        item.co = [x, y, z]
+
                         roll, pitch, yaw = map(math.radians, map(float, row[1:4]))
                         target_frame = current_frame + (t * fps)
                         obj.location = (x, y, z)
@@ -423,6 +429,23 @@ class SetRotationAnglesFromSelectionOperator(bpy.types.Operator):
         # dist_2d = sqrt(x^2 + y^2)
         dist_2d = np.linalg.norm(coords[:, :2], axis=1)
         v_angles = np.degrees(np.arctan2(coords[:, 2], dist_2d))
+
+        fixed_cone_half_angle = helios_utils.get_fixed_cone_half_angle(scene)
+        if fixed_cone_half_angle is not None:
+            target_center = (np.min(coords, axis=0) + np.max(coords, axis=0)) / 2.0
+            world_center_h = float(np.degrees(np.arctan2(-target_center[0], target_center[1])) % 360)
+            yaw_deg = platform_obj.rotation_euler.z * 180.0 / math.pi
+            center_h = (world_center_h - yaw_deg) % 360
+            center_dist_2d = float(np.linalg.norm(target_center[:2]))
+            center_v = float(np.degrees(np.arctan2(target_center[2], center_dist_2d)))
+
+            scene.scannerStgs_rotation_start_angle = center_h
+            scene.scannerStgs_rotation_stop_angle = center_h
+            scene.scannerStgs_min_vertical_angle = center_v
+            scene.scannerStgs_max_vertical_angle = center_v
+
+            self.report({'INFO'}, f"Cone orientation set: Horizontal={center_h:.2f}°, Vertical={center_v:.2f}°")
+            return {'FINISHED'}
 
         # 5. calculate horizontal range
         h_angles.sort()
@@ -707,7 +730,15 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                         script_file.write("    beam_divergence_angle={:.5f} * helios.units.rad\n".format(platform_object["scannerStgs_beam_divergence_angle"]))
                         script_file.write(")\n\n")
 
-                    if platform_object["platform_mode"] != "TLS":
+                    if platform_object["platform_mode"] == "TLS":
+                        script_file.write("# Leg for platform '{}'\n".format(platform_object.name))
+                        script_file.write("survey.add_leg(\n")
+                        script_file.write("    scanner_settings=scanner_settings,\n")
+                        script_file.write("    x={},\n".format(platform_object.location.x))
+                        script_file.write("    y={},\n".format(platform_object.location.y))
+                        script_file.write("    z={}\n".format(platform_object.location.z))
+                        script_file.write(")\n\n")
+                    elif platform_object["helios_platform_type"] == "simple_linear_path":
                         list_waypoints = [list(p) for p in platform_object["waypoints"]]
                         script_file.write("waypoints = {}\n".format(list_waypoints))
                         script_file.write("for x, y, z in waypoints:\n")
@@ -718,13 +749,18 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                         script_file.write("        platform_settings=platform_settings\n")
                         script_file.write("    )\n\n")
                     else:
-                        script_file.write("# Leg for platform '{}'\n".format(platform_object.name))
-                        script_file.write("survey.add_leg(\n")
-                        script_file.write("    scanner_settings=scanner_settings,\n")
-                        script_file.write("    x={},\n".format(platform_object.location.x))
-                        script_file.write("    y={},\n".format(platform_object.location.y))
-                        script_file.write("    z={}\n".format(platform_object.location.z))
-                        script_file.write(")\n\n")
+                        # TODO Helios stays stuck
+                        script_file.write("from helios.platforms import load_traj_csv\n")
+                        script_file.write("trajectory = load_traj_csv(\n")
+                        script_file.write("        csv=\"{}\",\n".format(platform_object["trj_file_file"]))
+                        script_file.write("        tIndex=0,\n")
+                        script_file.write("        xIndex=4,\n")
+                        script_file.write("        yIndex=5,\n")
+                        script_file.write("        zIndex=6,\n")
+                        script_file.write("        rollIndex=1,\n")
+                        script_file.write("        pitchIndex=2,\n")
+                        script_file.write("        yawIndex=3,\n")
+                        script_file.write("    )\n")
 
                 script_file.write("survey.run(\n")
                 script_file.write("    verbosity=LogVerbosity.{},\n".format(scene.verbosity_dropdown))

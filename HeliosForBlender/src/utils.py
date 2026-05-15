@@ -549,15 +549,41 @@ def get_scanner_profile_info(root_path, scanner_key):
     }
 
 
+def get_fixed_cone_half_angle(scene, scanner_key=None):
+    """Return the scanner XML half-angle for fixed cone-like deflectors."""
+    scanner = get_scanner_definition(scene.helios_root, scanner_key or scene.scannerStgs_name)
+    optics = scanner.get("optics") if scanner is not None else None
+    if not optics:
+        return None
+
+    optics = optics.lower()
+    if "conic" in optics:
+        for key in ("scanAngleMax_deg", "maxScanAngle_deg"):
+            if scanner.get(key):
+                return float(scanner.get(key))
+
+    if "risley" in optics:
+        angles = [
+            abs(float(scanner.get(key)))
+            for key in ("angle1_deg", "angle2_deg", "angle3_deg")
+            if scanner.get(key)
+        ]
+        if angles:
+            return max(angles)
+
+    return None
+
+
 def apply_scanner_profile_to_scene(scene, scanner_key):
     """Populate scanner settings from the selected predefined scanner XML."""
     scanner = get_scanner_definition(scene.helios_root, scanner_key)
     if scanner is None:
         return False
 
+    fixed_cone_half_angle = get_fixed_cone_half_angle(scene, scanner_key)
     pulse_freqs = parse_scanner_number_list(scanner.get("pulseFreqs_Hz"))
     if pulse_freqs:
-        scene.scannerStgs_pulse_freq = int(pulse_freqs[0])
+        scene.scannerStgs_pulse_freq = int(pulse_freqs[-1])  # Takes the highest defined frequency
 
     if scanner.get("beamDivergence_rad"):
         scene.scannerStgs_beam_divergence_angle = float(scanner.get("beamDivergence_rad"))
@@ -574,12 +600,18 @@ def apply_scanner_profile_to_scene(scene, scanner_key):
         scene.scannerStgs_min_vertical_angle = -scan_angle
         scene.scannerStgs_max_vertical_angle = scan_angle
 
-    if scanner.get("angle1_deg") and scanner.get("angle2_deg"):
+    if fixed_cone_half_angle is None and scanner.get("angle1_deg") and scanner.get("angle2_deg"):
         angle1 = float(scanner.get("angle1_deg"))
         angle2 = float(scanner.get("angle2_deg"))
         scene.scannerStgs_min_vertical_angle = min(angle1, angle2)
         scene.scannerStgs_max_vertical_angle = max(angle1, angle2)
         scene.scannerStgs_scan_angle = max(abs(angle1), abs(angle2))
+
+    if fixed_cone_half_angle is not None:
+        scene.scannerStgs_rotation_stop_angle = scene.scannerStgs_rotation_start_angle
+        scene.scannerStgs_min_vertical_angle = 0.0
+        scene.scannerStgs_max_vertical_angle = 0.0
+        scene.scannerStgs_scan_angle = fixed_cone_half_angle
 
     return True
 
@@ -642,8 +674,56 @@ def scanner_direction_from_angles(horizontal_deg, vertical_deg, distance):
     ))
 
 
+def build_fixed_cone_scanner_fov_mesh_data(scene, origin, yaw_deg, half_angle):
+    """Create a fixed conical FOV preview."""
+    distance = max(0.1, scene.scannerFov_preview_range)
+    half_angle = min(89.0, max(0.1, half_angle))
+    horizontal = scene.scannerStgs_rotation_start_angle + yaw_deg
+    vertical = scene.scannerStgs_min_vertical_angle
+    axis = scanner_direction_from_angles(horizontal, vertical, 1.0).normalized()
+    base_center = origin + axis * (distance * math.cos(math.radians(half_angle)))
+    radius = distance * math.sin(math.radians(half_angle))
+
+    reference = Vector((0.0, 0.0, 1.0))
+    if abs(axis.dot(reference)) > 0.98:
+        reference = Vector((1.0, 0.0, 0.0))
+
+    tangent = axis.cross(reference).normalized()
+    bitangent = axis.cross(tangent).normalized()
+    segment_count = 72
+    vertices = [tuple(origin)]
+    edges = []
+    faces = []
+
+    for index in range(segment_count):
+        angle = 2.0 * math.pi * index / segment_count
+        rim_point = base_center + radius * (
+            math.cos(angle) * tangent + math.sin(angle) * bitangent
+        )
+        vertices.append(tuple(rim_point))
+
+    for index in range(segment_count):
+        rim_a = index + 1
+        rim_b = ((index + 1) % segment_count) + 1
+        edges.extend([(0, rim_a), (rim_a, rim_b)])
+        faces.append((0, rim_a, rim_b))
+
+    faces.append(tuple(range(1, segment_count + 1)))
+
+    return vertices, edges, faces
+
+
 def build_scanner_fov_mesh_data(scene, origin, yaw_deg):
     """Create vertices, edges, and faces for the current scanner FOV preview."""
+    fixed_cone_half_angle = get_fixed_cone_half_angle(scene)
+    if fixed_cone_half_angle is not None:
+        return build_fixed_cone_scanner_fov_mesh_data(
+            scene,
+            origin,
+            yaw_deg,
+            fixed_cone_half_angle,
+        )
+
     distance = max(0.1, scene.scannerFov_preview_range)
     start_angle = scene.scannerStgs_rotation_start_angle + yaw_deg
     stop_angle = scene.scannerStgs_rotation_stop_angle + yaw_deg

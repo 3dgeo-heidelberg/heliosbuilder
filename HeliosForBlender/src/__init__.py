@@ -55,6 +55,13 @@ def update_scanner_profile(self, context):
 
 
 def update_scanner_settings(self, context):
+    scene = context.scene
+    if get_fixed_cone_half_angle(scene) is not None:
+        if scene.scannerStgs_rotation_stop_angle != scene.scannerStgs_rotation_start_angle:
+            scene.scannerStgs_rotation_stop_angle = scene.scannerStgs_rotation_start_angle
+        if scene.scannerStgs_max_vertical_angle != scene.scannerStgs_min_vertical_angle:
+            scene.scannerStgs_max_vertical_angle = scene.scannerStgs_min_vertical_angle
+
     ScannerSettingsToPlatformOperator.execute(self, context)
 
 
@@ -120,11 +127,11 @@ def register():
     # Sub panel registration
     register_class(HELIOS_Scene_SubPanel)
     register_class(HELIOS_Scanner_SubPanel)
-    register_class(HELIOS_Scanner_Advanced_SubPanel)
     register_class(HELIOS_Platform_SubPanel)
     register_class(HELIOS_Material_SubPanel)
     register_class(HELIOS_Survey_SubPanel)
     register_class(HELIOS_ExportScript_SubPanel)
+    register_class(HELIOS_Scanner_Advanced_SubPanel)
     register_class(CreateHeliosScriptOperator)
     register_class(WaypointItem)
 
@@ -322,11 +329,11 @@ def unregister():
     unregister_class(CreateHeliosScriptOperator)
     unregister_class(HELIOSPanel)
     unregister_class(HELIOS_Scene_SubPanel)
-    unregister_class(HELIOS_Scanner_Advanced_SubPanel)
     unregister_class(HELIOS_Scanner_SubPanel)
     unregister_class(HELIOS_Platform_SubPanel)
     unregister_class(HELIOS_Material_SubPanel)
     unregister_class(HELIOS_Survey_SubPanel)
+    unregister_class(HELIOS_Scanner_Advanced_SubPanel)
     unregister_class(HELIOS_ExportScript_SubPanel)
     unregister_class(WaypointItem)
     unregister_class(HELIOSAddonPreferences)
