@@ -514,6 +514,70 @@ def get_scanner_definition(root_path, scanner_key):
     return None
 
 
+def normalize_helios_xml_id(xml_id):
+    """Return the add-on enum form used for HELIOS XML identifiers."""
+    return str(xml_id or "").strip().lower().replace("-", "_")
+
+
+def get_platform_definition(root_path, platform_key):
+    """Load the platform XML element for the selected predefined platform."""
+    if not root_path or not platform_key:
+        return None
+
+    platform_key = normalize_helios_xml_id(platform_key)
+    platform_path = os.path.join(
+        bpy.path.abspath(root_path),
+        "python/helios/data/platforms.xml",
+    )
+    if not os.path.exists(platform_path):
+        return None
+
+    try:
+        xml_root = ET.parse(platform_path).getroot()
+    except Exception as e:
+        print(f"Error parsing platform XML: {e}")
+        return None
+
+    for platform in xml_root.findall(".//platform"):
+        platform_id = platform.get("id")
+        if normalize_helios_xml_id(platform_id) == platform_key:
+            return platform
+
+    return None
+
+
+def parse_xml_float(value, default=0.0):
+    """Parse a numeric XML attribute, falling back when it is absent."""
+    if value is None:
+        return default
+
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def get_platform_scanner_mount_offset(scene, platform_obj):
+    """Return the scannerMount translation from the platform XML."""
+    platform_key = platform_obj.get("helios_platform_type")
+    if not platform_key and scene is not None:
+        platform_key = getattr(scene, "helios_platform_type", "")
+    if not platform_key and platform_obj.name.lower().startswith("platform_tripod"):
+        platform_key = "tripod"
+
+    root_path = getattr(scene, "helios_root", "") if scene is not None else ""
+    platform = get_platform_definition(root_path, platform_key)
+    scanner_mount = platform.find("scannerMount") if platform is not None else None
+    if scanner_mount is None:
+        return Vector((0.0, 0.0, 0.0))
+
+    return Vector((
+        parse_xml_float(scanner_mount.get("x")),
+        parse_xml_float(scanner_mount.get("y")),
+        parse_xml_float(scanner_mount.get("z")),
+    ))
+
+
 def parse_scanner_number_list(value):
     """Parse comma, semicolon, or whitespace separated numeric XML values."""
     if not value:
@@ -574,6 +638,66 @@ def get_fixed_cone_half_angle(scene, scanner_key=None):
     return None
 
 
+def get_scanner_channel_vertical_angles(scanner):
+    """Return channel elevation angles encoded in scanner beamOrigin rotations."""
+    if scanner is None:
+        return []
+
+    vertical_angles = []
+    for channel in scanner.findall(".//channels/channel"):
+        beam_origin = channel.find("beamOrigin")
+        if beam_origin is None:
+            continue
+
+        for rotation in beam_origin.findall("rot"):
+            axis = (rotation.get("axis") or "").strip().lower()
+            angle = rotation.get("angle_deg")
+            if axis == "x" and angle is not None:
+                vertical_angles.append(parse_xml_float(angle))
+
+    return sorted(set(vertical_angles))
+
+
+def scanner_uses_full_horizontal_fov(scanner, vertical_angles=None):
+    """Return whether the scanner XML describes a 360-degree spinning LiDAR."""
+    if scanner is None:
+        return False
+
+    vertical_angles = vertical_angles or get_scanner_channel_vertical_angles(scanner)
+    if len(vertical_angles) < 2:
+        return False
+
+    return (
+        (scanner.get("optics") or "").strip().lower() == "rotating"
+        and parse_xml_float(scanner.get("headRotatePerSecMax_deg")) >= 360.0
+        and parse_xml_float(scanner.get("scanFreqMin_Hz")) == 0.0
+        and parse_xml_float(scanner.get("scanFreqMax_Hz")) == 0.0
+    )
+
+
+def get_scanner_xml_fov_overrides(scene, scanner_key=None):
+    """Return FOV preview values that are better represented in scanner XML."""
+    scanner = get_scanner_definition(
+        scene.helios_root,
+        scanner_key or scene.scannerStgs_name,
+    )
+    if scanner is None:
+        return {}
+
+    overrides = {}
+    vertical_angles = get_scanner_channel_vertical_angles(scanner)
+    if len(vertical_angles) >= 2:
+        overrides["vertical_angles"] = vertical_angles
+        overrides["min_vertical_angle"] = min(vertical_angles)
+        overrides["max_vertical_angle"] = max(vertical_angles)
+
+    if scanner_uses_full_horizontal_fov(scanner, vertical_angles):
+        overrides["rotation_start_angle"] = 0.0
+        overrides["rotation_stop_angle"] = 360.0
+
+    return overrides
+
+
 def apply_scanner_profile_to_scene(scene, scanner_key):
     """Populate scanner settings from the selected predefined scanner XML."""
     scanner = get_scanner_definition(scene.helios_root, scanner_key)
@@ -595,7 +719,9 @@ def apply_scanner_profile_to_scene(scene, scanner_key):
         scene.scannerStgs_scan_freq = float(scanner.get("scanFreqMax_Hz"))
 
     if scanner.get("scanAngleEffectiveMax_deg") or scanner.get("scanAngleMax_deg"):
-        scan_angle = float(scanner.get("scanAngleEffectiveMax_deg") or scanner.get("scanAngleMax_deg"))
+        scan_angle = float(
+            scanner.get("scanAngleEffectiveMax_deg") or scanner.get("scanAngleMax_deg")
+        )
         scene.scannerStgs_scan_angle = scan_angle
         scene.scannerStgs_min_vertical_angle = -scan_angle
         scene.scannerStgs_max_vertical_angle = scan_angle
@@ -606,6 +732,17 @@ def apply_scanner_profile_to_scene(scene, scanner_key):
         scene.scannerStgs_min_vertical_angle = min(angle1, angle2)
         scene.scannerStgs_max_vertical_angle = max(angle1, angle2)
         scene.scannerStgs_scan_angle = max(abs(angle1), abs(angle2))
+
+    fov_overrides = get_scanner_xml_fov_overrides(scene, scanner_key)
+    if "vertical_angles" in fov_overrides:
+        scene.scannerStgs_min_vertical_angle = fov_overrides["min_vertical_angle"]
+        scene.scannerStgs_max_vertical_angle = fov_overrides["max_vertical_angle"]
+        scene.scannerStgs_scan_angle = max(
+            abs(angle) for angle in fov_overrides["vertical_angles"]
+        )
+    if "rotation_start_angle" in fov_overrides:
+        scene.scannerStgs_rotation_start_angle = fov_overrides["rotation_start_angle"]
+        scene.scannerStgs_rotation_stop_angle = fov_overrides["rotation_stop_angle"]
 
     if fixed_cone_half_angle is not None:
         scene.scannerStgs_rotation_stop_angle = scene.scannerStgs_rotation_start_angle
@@ -652,11 +789,17 @@ def get_scanner_fov_preview_material():
     return material
 
 
-def get_platform_scanner_origin(platform_obj):
+def get_platform_scanner_origin(platform_obj, scene=None):
     """Return the approximate scanner origin for a platform preview object."""
     origin = platform_obj.location.copy()
-    if platform_obj.name.lower().startswith("platform_tripod"):
-        origin.z += 1.5
+    scanner_mount_offset = get_platform_scanner_mount_offset(scene, platform_obj)
+    if (
+        scanner_mount_offset.length == 0.0
+        and platform_obj.name.lower().startswith("platform_tripod")
+    ):
+        scanner_mount_offset.z = 1.5
+
+    origin.z += scanner_mount_offset.z
     yaw = platform_obj.rotation_euler.z * 180.0 / math.pi
 
     return origin, yaw
@@ -714,9 +857,9 @@ def build_fixed_cone_scanner_fov_mesh_data(scene, origin, yaw_deg, half_angle):
     return vertices, edges, faces
 
 
-def build_scanner_fov_mesh_data(scene, origin, yaw_deg):
+def build_scanner_fov_mesh_data(scene, origin, yaw_deg, scanner_key=None):
     """Create vertices, edges, and faces for the current scanner FOV preview."""
-    fixed_cone_half_angle = get_fixed_cone_half_angle(scene)
+    fixed_cone_half_angle = get_fixed_cone_half_angle(scene, scanner_key)
     if fixed_cone_half_angle is not None:
         return build_fixed_cone_scanner_fov_mesh_data(
             scene,
@@ -726,8 +869,17 @@ def build_scanner_fov_mesh_data(scene, origin, yaw_deg):
         )
 
     distance = max(0.1, scene.scannerFov_preview_range)
-    start_angle = scene.scannerStgs_rotation_start_angle + yaw_deg
-    stop_angle = scene.scannerStgs_rotation_stop_angle + yaw_deg
+    fov_overrides = get_scanner_xml_fov_overrides(scene, scanner_key)
+    rotation_start_angle = fov_overrides.get(
+        "rotation_start_angle",
+        scene.scannerStgs_rotation_start_angle,
+    )
+    rotation_stop_angle = fov_overrides.get(
+        "rotation_stop_angle",
+        scene.scannerStgs_rotation_stop_angle,
+    )
+    start_angle = rotation_start_angle + yaw_deg
+    stop_angle = rotation_stop_angle + yaw_deg
     span = stop_angle - start_angle
 
     if span <= 0:
@@ -737,39 +889,75 @@ def build_scanner_fov_mesh_data(scene, origin, yaw_deg):
     is_full_rotation = span >= 359.9
     segment_count = max(2, min(72, int(span / 10.0) + 2))
     if is_full_rotation:
-        angles = [start_angle + (360.0 * index / segment_count) for index in range(segment_count + 1)]
+        angles = [
+            start_angle + (360.0 * index / segment_count)
+            for index in range(segment_count + 1)
+        ]
     else:
-        angles = [start_angle + (span * index / (segment_count - 1)) for index in range(segment_count)]
+        angles = [
+            start_angle + (span * index / (segment_count - 1))
+            for index in range(segment_count)
+        ]
 
-    min_vertical = scene.scannerStgs_min_vertical_angle
-    max_vertical = scene.scannerStgs_max_vertical_angle
+    vertical_angles = fov_overrides.get("vertical_angles")
+    if not vertical_angles:
+        vertical_angles = [
+            scene.scannerStgs_min_vertical_angle,
+            scene.scannerStgs_max_vertical_angle,
+        ]
     vertices = [tuple(origin)]
     edges = []
     faces = []
 
     for angle in angles:
-        lower = origin + scanner_direction_from_angles(angle, min_vertical, distance)
-        upper = origin + scanner_direction_from_angles(angle, max_vertical, distance)
-        vertices.append(tuple(lower))
-        vertices.append(tuple(upper))
+        for vertical_angle in vertical_angles:
+            point = origin + scanner_direction_from_angles(
+                angle,
+                vertical_angle,
+                distance,
+            )
+            vertices.append(tuple(point))
 
     for index in range(len(angles) - 1):
-        lower_a = 1 + index * 2
-        upper_a = lower_a + 1
-        lower_b = lower_a + 2
-        upper_b = lower_b + 1
-        faces.append((lower_a, lower_b, upper_b, upper_a))
-        edges.extend([(lower_a, lower_b), (upper_a, upper_b)])
+        ring_a = 1 + index * len(vertical_angles)
+        ring_b = ring_a + len(vertical_angles)
+        for vertical_index in range(len(vertical_angles)):
+            edges.append((ring_a + vertical_index, ring_b + vertical_index))
+        for vertical_index in range(len(vertical_angles) - 1):
+            lower_a = ring_a + vertical_index
+            upper_a = lower_a + 1
+            lower_b = ring_b + vertical_index
+            upper_b = lower_b + 1
+            faces.append((lower_a, lower_b, upper_b, upper_a))
 
     for index in range(len(angles)):
-        lower = 1 + index * 2
-        upper = lower + 1
-        edges.append((lower, upper))
+        ring_start = 1 + index * len(vertical_angles)
+        for vertical_index in range(len(vertical_angles) - 1):
+            edges.append((
+                ring_start + vertical_index,
+                ring_start + vertical_index + 1,
+            ))
 
     if not is_full_rotation:
-        edges.extend([(0, 1), (0, 2), (0, len(vertices) - 2), (0, len(vertices) - 1)])
-        faces.append((0, 1, 2))
-        faces.append((0, len(vertices) - 1, len(vertices) - 2))
+        first_ring = 1
+        last_ring = len(vertices) - len(vertical_angles)
+        for vertical_index in range(len(vertical_angles) - 1):
+            faces.append((
+                0,
+                first_ring + vertical_index,
+                first_ring + vertical_index + 1,
+            ))
+            faces.append((
+                0,
+                last_ring + vertical_index + 1,
+                last_ring + vertical_index,
+            ))
+        edges.extend([
+            (0, first_ring),
+            (0, first_ring + len(vertical_angles) - 1),
+            (0, last_ring),
+            (0, last_ring + len(vertical_angles) - 1),
+        ])
 
     return vertices, edges, faces
 
@@ -787,13 +975,19 @@ def refresh_scanner_fov_previews(context):
     for obj in context.view_layer.objects:
         try:
             if obj.visible_get() and "platform_" in obj.name.lower():
-                    platform_objects.append(obj)
+                platform_objects.append(obj)
         except AttributeError:
-            pass    
+            pass
 
     for platform_obj in platform_objects:
-        origin, yaw_deg = get_platform_scanner_origin(platform_obj)
-        vertices, edges, faces = build_scanner_fov_mesh_data(scene, origin, yaw_deg)
+        origin, yaw_deg = get_platform_scanner_origin(platform_obj, scene)
+        scanner_key = platform_obj.get("scannerStgs_name", scene.scannerStgs_name)
+        vertices, edges, faces = build_scanner_fov_mesh_data(
+            scene,
+            origin,
+            yaw_deg,
+            scanner_key,
+        )
         mesh = bpy.data.meshes.new(f"scanner_fov_{platform_obj.name}_preview_mesh")
         mesh.from_pydata(vertices, edges, faces)
         mesh.update()
@@ -1617,6 +1811,107 @@ def resolve_scene_part_bbox(scene, loader_type, source_path, loader_params):
             return local_bounds, errors
 
     return None, errors
+
+
+def get_object_animation_frame_range(obj):
+    """Return the frame range covered by an object's animation curves."""
+    action = getattr(getattr(obj, "animation_data", None), "action", None)
+    if action is None:
+        return None
+
+    frames = []
+    action_fcurves = getattr(action, "fcurves", None)
+    if action_fcurves is not None:
+        for fcurve in action_fcurves:
+            if fcurve.data_path not in {
+                "location",
+                "rotation_euler",
+                "rotation_quaternion",
+            }:
+                continue
+            frames.extend(keyframe.co.x for keyframe in fcurve.keyframe_points)
+
+    if frames:
+        return min(frames), max(frames)
+
+    action_frame_range = getattr(action, "frame_range", None)
+    if action_frame_range is not None and len(action_frame_range) >= 2:
+        start_frame = float(action_frame_range[0])
+        end_frame = float(action_frame_range[1])
+        if math.isfinite(start_frame) and math.isfinite(end_frame):
+            return start_frame, end_frame
+
+    return None
+
+
+def sample_platform_animation_trajectory(scene, platform_obj):
+    """Sample a platform object's evaluated animation once per Blender frame."""
+    fps_base = scene.render.fps_base or 1.0
+    fps = scene.render.fps / fps_base
+    if fps <= 0:
+        fps = 24.0
+
+    frame_range = get_object_animation_frame_range(platform_obj)
+    if frame_range is None:
+        frame_range = (float(scene.frame_start), float(scene.frame_end))
+
+    start_frame = int(math.floor(frame_range[0]))
+    end_frame = int(math.ceil(frame_range[1]))
+    sample_frames = list(range(start_frame, end_frame + 1))
+
+    trajectory_dtype = np.dtype([
+        ("t", "f8"),
+        ("roll", "f8"),
+        ("pitch", "f8"),
+        ("yaw", "f8"),
+        ("x", "f8"),
+        ("y", "f8"),
+        ("z", "f8"),
+    ])
+    trajectory_data = np.zeros(len(sample_frames), dtype=trajectory_dtype)
+
+    original_frame = scene.frame_current
+    original_subframe = getattr(scene, "frame_subframe", 0.0)
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+
+    try:
+        for index, frame in enumerate(sample_frames):
+            time_seconds = (frame - start_frame) / fps
+            scene.frame_set(frame)
+            bpy.context.view_layer.update()
+
+            evaluated_obj = platform_obj.evaluated_get(depsgraph)
+            matrix_world = evaluated_obj.matrix_world.copy()
+            location = matrix_world.to_translation()
+            rotation = matrix_world.to_euler('XYZ')
+
+            trajectory_data[index]["t"] = time_seconds
+            trajectory_data[index]["roll"] = math.degrees(rotation.x)
+            trajectory_data[index]["pitch"] = math.degrees(rotation.y)
+            trajectory_data[index]["yaw"] = math.degrees(rotation.z)
+            trajectory_data[index]["x"] = location.x
+            trajectory_data[index]["y"] = location.y
+            trajectory_data[index]["z"] = location.z
+    finally:
+        scene.frame_set(original_frame, subframe=original_subframe)
+        bpy.context.view_layer.update()
+
+    return trajectory_data
+
+
+def export_platform_animation_trajectory(
+    scene,
+    platform_obj,
+    trajectory_file,
+):
+    """Write a frame-by-frame platform animation trajectory in HELIOS .trj format."""
+    os.makedirs(os.path.dirname(trajectory_file), exist_ok=True)
+    trajectory_data = sample_platform_animation_trajectory(
+        scene,
+        platform_obj,
+    )
+    write_trajectory(trajectory_file, trajectory_data)
+    return len(trajectory_data)
 
 
 def write_trajectory(trajectory_file, trajectory_data):

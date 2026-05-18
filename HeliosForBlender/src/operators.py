@@ -217,26 +217,35 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
         
         platforms_folder = os.path.join(helios_root, "platforms_obj")
 
+        # Deselect all objects before import
+        bpy.ops.object.select_all(action='DESELECT')
+
         # Get the file path of the choosen platform
         match platform_type:
             case 'tripod':
                 platform_path = os.path.join(platforms_folder, "platform_tripod.obj")
                 scene.platform_mode = "TLS"
             case _ if any(x in platform_type for x in ['car', 'vehicle', 'tractor', 'simple']):
-                platform_path = os.path.join(platforms_folder, "platform_car.obj")
+                bpy.ops.mesh.primitive_uv_sphere_add(radius=2.4, location=(0, 0, 0))
+                bpy.context.active_object.name = "Platform_Object"
+                platform_path = None
+                # platform_path = os.path.join(platforms_folder, "platform_car.obj")
                 scene.platform_mode = "MLS"
             case _ if 'copter' in platform_type:
-                platform_path = os.path.join(platforms_folder, "platform_quadcopter.obj")
+                bpy.ops.mesh.primitive_uv_sphere_add(radius=2.4, location=(0, 0, 0))
+                bpy.context.active_object.name = "Platform_Object"
+                platform_path = None
+                # platform_path = os.path.join(platforms_folder, "platform_quadcopter.obj")
                 scene.platform_mode = "ULS"
             case 'sr22':
-                platform_path = os.path.join(platforms_folder, "platform_aircraft.obj")
+                bpy.ops.mesh.primitive_uv_sphere_add(radius=2.4, location=(0, 0, 0))
+                bpy.context.active_object.name = "Platform_Object"
+                platform_path = None
+                # platform_path = os.path.join(platforms_folder, "platform_aircraft.obj")
                 scene.platform_mode = "ALS"
-
-        # Deselect all objects before import
-        bpy.ops.object.select_all(action='DESELECT')
         
         # Blender 5 ships the modern OBJ importer.
-        bpy.ops.wm.obj_import(filepath=platform_path, up_axis=up_axis, forward_axis=forward_axis)
+        # bpy.ops.wm.obj_import(filepath=platform_path, up_axis=up_axis, forward_axis=forward_axis)
         
         imported_objs = [obj for obj in context.selected_objects]
         if not imported_objs:
@@ -680,6 +689,30 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
         if len(types_of_scanners_to_import) != 1:
             self.report({'ERROR'}, "ABORT: Multiple different scanner types not supported.")
             return {'CANCELLED'}
+
+        trajectory_paths_by_platform = {}
+        trajectory_sample_counts = {}
+        try:
+            for platform_object in platform_objects:
+                if platform_object.get("platform_mode") == "TLS": 
+                    continue
+
+                trajectory_path = os.path.join(
+                    helios_root,
+                    "heliosForBlender",
+                    f"trajectory_{bpy.path.clean_name(platform_object.name)}_{now}.trj",
+                )
+                sample_count = helios_utils.export_platform_animation_trajectory(
+                    scene,
+                    platform_object,
+                    trajectory_path,
+                )
+                trajectory_paths_by_platform[platform_object.name] = trajectory_path
+                trajectory_sample_counts[platform_object.name] = sample_count
+                platform_object["trj_file_file"] = trajectory_path
+        except Exception as e:
+            self.report({'ERROR'}, f"Could not export platform trajectory: {e}")
+            return {'CANCELLED'}
         
         try:
             with open(scene.script_path, 'w') as script_file:
@@ -693,7 +726,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 script_file.write("import helios\n")
                 script_file.write("from helios.settings import OutputFormat, LogVerbosity\n\n")
                 script_file.write("from helios.scanner import scanner_from_name\n")
-                script_file.write("from helios.platforms import platform_from_name{}\n\n".format(", DynamicPlatformSettings" if platform_object["platform_mode"] != "TLS" else ""))
+                script_file.write("from helios.platforms import platform_from_name\n\n")
 
                 script_file.write("# Add platform and scanner\n")
                 script_file.write("scanner = scanner_from_name(\"{}\")\n".format(types_of_scanners_to_import[0]))
@@ -708,21 +741,24 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 script_file.write("    ]\n")
                 script_file.write(")\n\n")
 
-                script_file.write("survey = helios.Survey(\n")
-                script_file.write("    scanner=scanner,\n")
-                script_file.write("    platform=platform,\n")
-                script_file.write("    scene=scene\n")
-                script_file.write(")\n\n")
+                create_survey_after_platform_setup = any(
+                    platform_object.get("platform_mode") != "TLS"
+                    for platform_object in platform_objects
+                )
+                if not create_survey_after_platform_setup:
+                    script_file.write("survey = helios.Survey(\n")
+                    script_file.write("    scanner=scanner,\n")
+                    script_file.write("    platform=platform,\n")
+                    script_file.write("    scene=scene\n")
+                    script_file.write(")\n\n")
 
                 # For each object of type Platform_*, add a leg
+                with_traj = False
                 for enum, platform_object in enumerate(platform_objects):
                     if enum == 0 or different_scannerStgs:
                         script_file.write("scanner_settings = helios.ScannerSettings(\n")
                         script_file.write("    pulse_frequency={},\n".format(platform_object["scannerStgs_pulse_freq"]))
                         script_file.write("    scan_angle={:.3f} * helios.units.deg,\n".format(platform_object["scannerStgs_scan_angle"]))
-
-                        script_file.write("    min_vertical_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_min_vertical_angle"]))
-                        script_file.write("    max_vertical_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_max_vertical_angle"]))
                         
                         if platform_object["scannerStgs_vertical_res"] != 0:
                             script_file.write("    vertical_resolution={:.5f} * helios.units.deg,\n".format(platform_object["scannerStgs_vertical_res"]))
@@ -735,12 +771,14 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                             script_file.write("    head_rotation={:.3f},    # °/s\n".format(platform_object["scannerStgs_head_rotation"]))
                         
                         # If it's not a Risley scanner
-                        print(platform_object.get("scanner_info_optics_type"))
                         if "risley" != platform_object.get("scanner_info_optics_type"):
                             script_file.write("    rotation_start_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_rotation_start_angle"]))
                             script_file.write("    rotation_stop_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_rotation_stop_angle"]))
-                            script_file.write("    beam_divergence_angle={:.5f} * helios.units.rad\n".format(platform_object["scannerStgs_beam_divergence_angle"]))
-                            script_file.write(")\n\n")
+                            script_file.write("    beam_divergence_angle={:.5f} * helios.units.rad,\n".format(platform_object["scannerStgs_beam_divergence_angle"]))
+                            script_file.write("    min_vertical_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_min_vertical_angle"]))
+                            script_file.write("    max_vertical_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_max_vertical_angle"]))
+                            
+                        script_file.write(")\n\n")
 
                     if platform_object["platform_mode"] == "TLS":
                         script_file.write("# Leg for platform '{}'\n".format(platform_object.name))
@@ -753,21 +791,12 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                         if max_duration:
                             script_file.write(",\n    max_duration={:.2f} * helios.units.s".format(max_duration))
                         script_file.write("\n)\n\n")
-                    elif platform_object["helios_platform_type"] == "simple_linear_path":
-                        list_waypoints = [list(p) for p in platform_object["waypoints"]]
-                        script_file.write("waypoints = {}\n".format(list_waypoints))
-                        script_file.write("for x, y, z in waypoints:\n")
-                        script_file.write("    platform_settings = DynamicPlatformSettings(x, y, z, speed_m_s={:.3f})\n".format(scene.platform_speed))
-                        script_file.write("    # Leg for platform '{}'\n".format(platform_object.name))
-                        script_file.write("    survey.add_leg(\n")
-                        script_file.write("        scanner_settings=scanner_settings,\n")
-                        script_file.write("        platform_settings=platform_settings\n")
-                        script_file.write("    )\n\n")
                     else:
-                        # TODO Helios stays stuck
+                        with_traj = True
+                        trajectory_path = trajectory_paths_by_platform.get(platform_object.name)
                         script_file.write("from helios.platforms import load_traj_csv\n")
                         script_file.write("trajectory = load_traj_csv(\n")
-                        script_file.write("        csv=\"{}\",\n".format(platform_object["trj_file_file"]))
+                        script_file.write("        csv={!r},\n".format(trajectory_path))
                         script_file.write("        tIndex=0,\n")
                         script_file.write("        xIndex=4,\n")
                         script_file.write("        yIndex=5,\n")
@@ -777,10 +806,39 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                         script_file.write("        yawIndex=3,\n")
                         script_file.write("    )\n")
 
+                        script_file.write("from helios.platforms import PLATFORM_REGISTRY\n")
+                        script_file.write("platform_file, platform_id = PLATFORM_REGISTRY[\"{}\"]\n".format(types_of_platforms_to_import[0]))
+                        script_file.write("platform = helios.Platform.load_interpolate_platform(\n")
+                        script_file.write("    trajectory=trajectory,\n")
+                        script_file.write("    platform_file=platform_file,\n")
+                        script_file.write("    platform_id=platform_id\n")
+                        script_file.write(")\n\n")
+
+                if create_survey_after_platform_setup:
+                    script_file.write("survey = helios.Survey(\n")
+                    script_file.write("    scanner=scanner,\n")
+                    script_file.write("    platform=platform,\n")
+                    script_file.write("    scene=scene\n")
+                    script_file.write(")\n\n")
+
+                if with_traj:
+                    script_file.write("trajectory_settings = helios.TrajectorySettings(start_time=trajectory[\"t\"][0], end_time=trajectory[\"t\"][-1])\n")
+                    script_file.write("survey.add_leg(\n")
+                    script_file.write("    scanner_settings=scanner_settings,\n")
+                    script_file.write("    trajectory_settings=trajectory_settings\n")
+                    script_file.write(")\n")
+
                 script_file.write("survey.run(\n")
                 script_file.write("    verbosity=LogVerbosity.{},\n".format(scene.verbosity_dropdown))
                 script_file.write("    format=OutputFormat.{}\n".format(scene.format_dropdown))
                 script_file.write(")\n\n")
+
+            if trajectory_sample_counts:
+                sample_summary = ", ".join(
+                    f"{name}: {count}"
+                    for name, count in trajectory_sample_counts.items()
+                )
+                print(f"Exported HELIOS trajectory samples ({sample_summary})")
 
             self.report({'INFO'}, f"HELIOS++ script created at: {scene.script_path}")
 
