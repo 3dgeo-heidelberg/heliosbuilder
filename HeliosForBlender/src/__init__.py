@@ -3,9 +3,9 @@ from bpy.app.handlers import persistent
 from bpy.props import StringProperty, EnumProperty, IntProperty, FloatProperty, CollectionProperty, BoolProperty
 from bpy.utils import register_class, unregister_class
 
-from .operators import *
-from .utils import *
-from .ui import *
+from src.operators import *
+from src.utils import *
+from src.ui import *
 
 bl_info = {
     "name": "HELIOS++ for Blender",
@@ -241,6 +241,7 @@ def register():
     scene.scanner_info_type = StringProperty(name="Scanner Type", default="")
     scene.scanner_info_family = StringProperty(name="Scanner Family", default="")
     scene.scanner_info_optics_type = StringProperty(name="Scanner Optics", default="")
+    scene.scannerStgs_advanced_enabled = BoolProperty(name="Use Advanced Scanner Settings", default=False, update=update_scanner_settings, description="Enable editing and exporting advanced scanner settings.")
     scene.scannerStgs_head_rotation = FloatProperty(name="Head Rotation", default=0.1, update=update_scanner_settings, description="Speed of scanner head rotation in degrees per second. Can be positive for counterclockwise rotation or negative for clockwise rotation. If this setting is a negative value, make sure that 'Rotation Start Angle' is larger than 'Rotation Stop Angle'.")
     scene.scannerStgs_rotation_start_angle = FloatProperty(name="Rotation Start Angle", default=0, update=update_scanner_settings, description="Angles to start and stop scanner head rotation to define the horizontal FOV. The angle is counted *counter-clockwise from the positive y-Axis (= 0°). In contrast to a geodetic interpretation, we consider the y-Axis to be pointing North when working with georeferenced scene data, i.e., GeoTiff Inputs. Angles are assumed mathematically positive, i.e. going counter-clockwise, which is contrary to an azimuth value.")
     scene.scannerStgs_rotation_stop_angle = FloatProperty(name="Rotation Stop Angle", default=360, update=update_scanner_settings, description="Angles to start and stop scanner head rotation to define the horizontal FOV. The angle is counted *counter-clockwise from the positive y-Axis (= 0°). In contrast to a geodetic interpretation, we consider the y-Axis to be pointing North when working with georeferenced scene data, i.e., GeoTiff Inputs. Angles are assumed mathematically positive, i.e. going counter-clockwise, which is contrary to an azimuth value.")
@@ -343,6 +344,7 @@ def unregister():
     del scene.scanner_info_type
     del scene.scanner_info_family
     del scene.scanner_info_optics_type
+    del scene.scannerStgs_advanced_enabled
     del scene.scannerStgs_head_rotation
     del scene.scannerStgs_rotation_start_angle
     del scene.scannerStgs_rotation_stop_angle

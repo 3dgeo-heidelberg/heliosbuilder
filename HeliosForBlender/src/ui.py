@@ -261,7 +261,10 @@ class HELIOS_Scanner_Advanced_SubPanel(bpy.types.Panel):
             layout.label(text="")
             return
 
+        layout.prop(scene, "scannerStgs_advanced_enabled", text="Use advanced scanner settings")
+
         col = layout.column(align=True)
+        col.enabled = scene.scannerStgs_advanced_enabled
         col.label(text="Beam spacing:")
 
         row = col.row(align=True)

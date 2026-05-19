@@ -1884,11 +1884,11 @@ def sample_platform_animation_trajectory(scene, platform_obj):
             matrix_world = evaluated_obj.matrix_world.copy()
             location = matrix_world.to_translation()
             rotation = matrix_world.to_euler('XYZ')
-
+            
             trajectory_data[index]["t"] = time_seconds
             trajectory_data[index]["roll"] = math.degrees(rotation.x)
             trajectory_data[index]["pitch"] = math.degrees(rotation.y)
-            trajectory_data[index]["yaw"] = math.degrees(rotation.z)
+            trajectory_data[index]["yaw"] = math.degrees(rotation.z)*-1
             trajectory_data[index]["x"] = location.x
             trajectory_data[index]["y"] = location.y
             trajectory_data[index]["z"] = location.z

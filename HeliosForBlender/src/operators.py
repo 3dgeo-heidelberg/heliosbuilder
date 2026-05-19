@@ -12,6 +12,54 @@ from bpy_extras.io_utils import ImportHelper
 from . import utils as helios_utils
 
 
+ADVANCED_SCANNER_SETTING_KEYS = (
+    "scannerStgs_head_rotation",
+    "scannerStgs_pulse_freq",
+    "scannerStgs_scan_angle",
+    "scannerStgs_scan_freq",
+    "scannerStgs_beam_divergence_angle",
+    "scannerStgs_vertical_res",
+    "scannerStgs_horizontal_res",
+)
+
+BASIC_SCANNER_SETTING_KEYS = (
+    "scannerStgs_rotation_start_angle",
+    "scannerStgs_rotation_stop_angle",
+    "scannerStgs_max_duration",
+    "scannerStgs_min_vertical_angle",
+    "scannerStgs_max_vertical_angle",
+    "scanner_info_type",
+    "scanner_info_family",
+    "scanner_info_optics_type",
+)
+
+
+def scanner_advanced_settings_enabled(platform_object):
+    return bool(platform_object.get("scannerStgs_advanced_enabled", True))
+
+
+def scanner_settings_match(reference_platform, platform_object):
+    basic_settings_match = all(
+        reference_platform[key] == platform_object[key]
+        for key in BASIC_SCANNER_SETTING_KEYS
+    )
+    if not basic_settings_match:
+        return False
+
+    reference_advanced_enabled = scanner_advanced_settings_enabled(reference_platform)
+    platform_advanced_enabled = scanner_advanced_settings_enabled(platform_object)
+    if reference_advanced_enabled != platform_advanced_enabled:
+        return False
+
+    if not reference_advanced_enabled:
+        return True
+
+    return all(
+        reference_platform[key] == platform_object[key]
+        for key in ADVANCED_SCANNER_SETTING_KEYS
+    )
+
+
 class ImportHeliosRootFolder(bpy.types.Operator, ImportHelper):
     """
     Select the root folder for HELIOS++ data.
@@ -394,7 +442,7 @@ class SetRotationAnglesFromSelectionOperator(bpy.types.Operator):
         platform_obj = platform_objs[0]
         if platform_obj.name.lower().startswith("platform_tripod"):
             origin = platform_obj.location+Vector((0, 0, 1.5)) # Tripod height offset
-        else: # TODO: check in the platform XML for the offsets and add them in the platoform properties when importing them
+        else:
             origin = platform_obj.location
         targets = [
             obj for obj in context.selected_objects
@@ -515,6 +563,7 @@ class ScannerSettingsToPlatformOperator(bpy.types.Operator):
                     obj["waypoints"] = [list([item.co[0], item.co[1], item.co[2]]) for item in scene.waypoints]
                 except Exception as e:
                     pass
+                obj["scannerStgs_advanced_enabled"] = scene.scannerStgs_advanced_enabled
                 obj["scannerStgs_head_rotation"] = scene.scannerStgs_head_rotation
                 obj["scannerStgs_rotation_start_angle"] = scene.scannerStgs_rotation_start_angle
                 obj["scannerStgs_rotation_stop_angle"] = scene.scannerStgs_rotation_stop_angle
@@ -659,24 +708,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
             scanners_to_import.append(platform_object["scannerStgs_name"])
             platforms_to_import.append(platform_object["helios_platform_type"])
 
-            if not all([
-                platform_objects[0]["scannerStgs_head_rotation"] == platform_object["scannerStgs_head_rotation"],
-                platform_objects[0]["scannerStgs_rotation_start_angle"] == platform_object["scannerStgs_rotation_start_angle"],
-                platform_objects[0]["scannerStgs_rotation_stop_angle"] == platform_object["scannerStgs_rotation_stop_angle"],
-                platform_objects[0]["scannerStgs_max_duration"] == platform_object["scannerStgs_max_duration"],
-                platform_objects[0]["scannerStgs_pulse_freq"] == platform_object["scannerStgs_pulse_freq"],
-                platform_objects[0]["scannerStgs_scan_angle"] == platform_object["scannerStgs_scan_angle"],
-                platform_objects[0]["scannerStgs_min_vertical_angle"] == platform_object["scannerStgs_min_vertical_angle"],
-                platform_objects[0]["scannerStgs_max_vertical_angle"] == platform_object["scannerStgs_max_vertical_angle"],
-                platform_objects[0]["scannerStgs_scan_freq"] == platform_object["scannerStgs_scan_freq"],
-                platform_objects[0]["scannerStgs_beam_divergence_angle"] == platform_object["scannerStgs_beam_divergence_angle"],
-                # platform_objects[0]["scannerStgs_trajectory_time_interval"] == platform_object["scannerStgs_trajectory_time_interval"],
-                platform_objects[0]["scannerStgs_vertical_res"] == platform_object["scannerStgs_vertical_res"],
-                platform_objects[0]["scannerStgs_horizontal_res"] == platform_object["scannerStgs_horizontal_res"],
-                platform_objects[0]["scanner_info_type"] == platform_object["scanner_info_type"],
-                platform_objects[0]["scanner_info_family"] == platform_object["scanner_info_family"],
-                platform_objects[0]["scanner_info_optics_type"] == platform_object["scanner_info_optics_type"],
-            ]):
+            if not scanner_settings_match(platform_objects[0], platform_object):
                 different_scannerStgs = True
                 self.report({'INFO'}, "Not all platforms have the same scanner settings. The script will use individual settings per platform.")
         
@@ -756,25 +788,28 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 with_traj = False
                 for enum, platform_object in enumerate(platform_objects):
                     if enum == 0 or different_scannerStgs:
+                        advanced_settings_enabled = scanner_advanced_settings_enabled(platform_object)
                         script_file.write("scanner_settings = helios.ScannerSettings(\n")
-                        script_file.write("    pulse_frequency={},\n".format(platform_object["scannerStgs_pulse_freq"]))
-                        script_file.write("    scan_angle={:.3f} * helios.units.deg,\n".format(platform_object["scannerStgs_scan_angle"]))
-                        
-                        if platform_object["scannerStgs_vertical_res"] != 0:
-                            script_file.write("    vertical_resolution={:.5f} * helios.units.deg,\n".format(platform_object["scannerStgs_vertical_res"]))
-                        else:
-                            script_file.write("    scan_frequency={},\n".format(platform_object["scannerStgs_scan_freq"]))
+                        if advanced_settings_enabled:
+                            script_file.write("    pulse_frequency={},\n".format(platform_object["scannerStgs_pulse_freq"]))
+                            script_file.write("    scan_angle={:.3f} * helios.units.deg,\n".format(platform_object["scannerStgs_scan_angle"]))
 
-                        if platform_object["scannerStgs_horizontal_res"] != 0:
-                            script_file.write("    horizontal_resolution={:.5f} * helios.units.deg,\n".format(platform_object["scannerStgs_horizontal_res"]))
-                        else:
-                            script_file.write("    head_rotation={:.3f},    # °/s\n".format(platform_object["scannerStgs_head_rotation"]))
+                            if platform_object["scannerStgs_vertical_res"] != 0:
+                                script_file.write("    vertical_resolution={:.5f} * helios.units.deg,\n".format(platform_object["scannerStgs_vertical_res"]))
+                            else:
+                                script_file.write("    scan_frequency={},\n".format(platform_object["scannerStgs_scan_freq"]))
+
+                            if platform_object["scannerStgs_horizontal_res"] != 0:
+                                script_file.write("    horizontal_resolution={:.5f} * helios.units.deg,\n".format(platform_object["scannerStgs_horizontal_res"]))
+                            else:
+                                script_file.write("    head_rotation={:.3f},    # °/s\n".format(platform_object["scannerStgs_head_rotation"]))
                         
                         # If it's not a Risley scanner
                         if "risley" != platform_object.get("scanner_info_optics_type"):
                             script_file.write("    rotation_start_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_rotation_start_angle"]))
                             script_file.write("    rotation_stop_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_rotation_stop_angle"]))
-                            script_file.write("    beam_divergence_angle={:.5f} * helios.units.rad,\n".format(platform_object["scannerStgs_beam_divergence_angle"]))
+                            if advanced_settings_enabled:
+                                script_file.write("    beam_divergence_angle={:.5f} * helios.units.rad,\n".format(platform_object["scannerStgs_beam_divergence_angle"]))
                             script_file.write("    min_vertical_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_min_vertical_angle"]))
                             script_file.write("    max_vertical_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_max_vertical_angle"]))
                             
