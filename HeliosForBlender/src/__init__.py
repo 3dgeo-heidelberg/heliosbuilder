@@ -3,9 +3,9 @@ from bpy.app.handlers import persistent
 from bpy.props import StringProperty, EnumProperty, IntProperty, FloatProperty, CollectionProperty, BoolProperty
 from bpy.utils import register_class, unregister_class
 
-from .operators import *
-from .utils import *
-from .ui import *
+from src.operators import *
+from src.utils import *
+from src.ui import *
 
 bl_info = {
     "name": "HELIOS++ for Blender",
@@ -47,14 +47,40 @@ def sync_persisted_helios_root_to_scenes(context=None):
 
 def update_persisted_helios_root(self, context):
     apply_helios_root_to_scenes(self.helios_root)
+    update_scanner_info(context.scene)
+
+
+def update_scanner_info(scene):
+    if not hasattr(bpy.types.Scene, "scanner_info_type"):
+        return
+
+    scanner_info = get_scanner_profile_info(scene.helios_root, scene.scannerStgs_name)
+    if scanner_info is None:
+        scene.scanner_info_type = ""
+        scene.scanner_info_family = ""
+        scene.scanner_info_optics_type = ""
+        return
+
+    scene.scanner_info_type = scanner_info["name"]
+    scene.scanner_info_family = scanner_info["family"]
+    scene.scanner_info_optics_type = scanner_info["optics"]
 
 
 def update_scanner_profile(self, context):
-    apply_scanner_profile_to_scene(context.scene, context.scene.scannerStgs_name)
+    scene = context.scene
+    update_scanner_info(scene)
+    apply_scanner_profile_to_scene(scene, scene.scannerStgs_name)
     ScannerSettingsToPlatformOperator.execute(self, context)
 
 
 def update_scanner_settings(self, context):
+    scene = context.scene
+    if get_fixed_cone_half_angle(scene) is not None:
+        if scene.scannerStgs_rotation_stop_angle != scene.scannerStgs_rotation_start_angle:
+            scene.scannerStgs_rotation_stop_angle = scene.scannerStgs_rotation_start_angle
+        if scene.scannerStgs_max_vertical_angle != scene.scannerStgs_min_vertical_angle:
+            scene.scannerStgs_max_vertical_angle = scene.scannerStgs_min_vertical_angle
+
     ScannerSettingsToPlatformOperator.execute(self, context)
 
 
@@ -102,31 +128,58 @@ class HELIOSAddonPreferences(bpy.types.AddonPreferences):
         self.layout.prop(self, "helios_root")
 
 
+def addon_classes():
+    return (
+        HELIOSAddonPreferences,
+        ImportHeliosRootFolder,
+        ImportSceneOperator,
+        ImportPlatformOperator,
+        ScannerSettingsToPlatformOperator,
+        SetRotationAnglesFromSelectionOperator,
+        UpdateScannerFOVPreviewOperator,
+        ClearScannerFOVPreviewOperator,
+        HELIOSPanel,
+        HELIOS_Scene_SubPanel,
+        HELIOS_Scanner_SubPanel,
+        HELIOS_Platform_SubPanel,
+        HELIOS_Material_SubPanel,
+        HELIOS_Survey_SubPanel,
+        HELIOS_ExportScript_SubPanel,
+        HELIOS_Scanner_Advanced_SubPanel,
+        CreateHeliosScriptOperator,
+        WaypointItem,
+    )
+
+
+def unregister_existing_class(cls):
+    try:
+        unregister_class(cls)
+    except RuntimeError:
+        pass
+
+    existing_cls = getattr(bpy.types, cls.__name__, None)
+    if existing_cls is None:
+        return
+
+    try:
+        unregister_class(existing_cls)
+    except RuntimeError:
+        pass
+
+
 def register():
     scene = bpy.types.Scene
     persisted_helios_root = get_persisted_helios_root(bpy.context)
 
-    register_class(HELIOSAddonPreferences)
-    # Operator registration
-    register_class(ImportHeliosRootFolder)
-    register_class(ImportSceneOperator)
-    register_class(ImportPlatformOperator)
-    register_class(ScannerSettingsToPlatformOperator)
-    register_class(SetRotationAnglesFromSelectionOperator)
-    register_class(UpdateScannerFOVPreviewOperator)
-    register_class(ClearScannerFOVPreviewOperator)
-    # Main panel registration
-    register_class(HELIOSPanel)
-    # Sub panel registration
-    register_class(HELIOS_Scene_SubPanel)
-    register_class(HELIOS_Scanner_SubPanel)
-    register_class(HELIOS_Scanner_Advanced_SubPanel)
-    register_class(HELIOS_Platform_SubPanel)
-    register_class(HELIOS_Material_SubPanel)
-    register_class(HELIOS_Survey_SubPanel)
-    register_class(HELIOS_ExportScript_SubPanel)
-    register_class(CreateHeliosScriptOperator)
-    register_class(WaypointItem)
+    for cls in addon_classes():
+        unregister_existing_class(cls)
+        try:
+            register_class(cls)
+        except ValueError as e:
+            if "already registered" not in str(e):
+                raise
+            unregister_existing_class(cls)
+            register_class(cls)
 
     scene.helios_root = StringProperty(
         name="HELIOS++ root folder",
@@ -185,9 +238,14 @@ def register():
         update=update_scanner_profile,
         items=get_scanner_items
     )
+    scene.scanner_info_type = StringProperty(name="Scanner Type", default="")
+    scene.scanner_info_family = StringProperty(name="Scanner Family", default="")
+    scene.scanner_info_optics_type = StringProperty(name="Scanner Optics", default="")
+    scene.scannerStgs_advanced_enabled = BoolProperty(name="Use Advanced Scanner Settings", default=False, update=update_scanner_settings, description="Enable editing and exporting advanced scanner settings.")
     scene.scannerStgs_head_rotation = FloatProperty(name="Head Rotation", default=0.1, update=update_scanner_settings, description="Speed of scanner head rotation in degrees per second. Can be positive for counterclockwise rotation or negative for clockwise rotation. If this setting is a negative value, make sure that 'Rotation Start Angle' is larger than 'Rotation Stop Angle'.")
     scene.scannerStgs_rotation_start_angle = FloatProperty(name="Rotation Start Angle", default=0, update=update_scanner_settings, description="Angles to start and stop scanner head rotation to define the horizontal FOV. The angle is counted *counter-clockwise from the positive y-Axis (= 0°). In contrast to a geodetic interpretation, we consider the y-Axis to be pointing North when working with georeferenced scene data, i.e., GeoTiff Inputs. Angles are assumed mathematically positive, i.e. going counter-clockwise, which is contrary to an azimuth value.")
     scene.scannerStgs_rotation_stop_angle = FloatProperty(name="Rotation Stop Angle", default=360, update=update_scanner_settings, description="Angles to start and stop scanner head rotation to define the horizontal FOV. The angle is counted *counter-clockwise from the positive y-Axis (= 0°). In contrast to a geodetic interpretation, we consider the y-Axis to be pointing North when working with georeferenced scene data, i.e., GeoTiff Inputs. Angles are assumed mathematically positive, i.e. going counter-clockwise, which is contrary to an azimuth value.")
+    scene.scannerStgs_max_duration = FloatProperty(name="Duration of a scan", default=2, min=0, update=update_scanner_settings, description="The duration of a scan at this position in seconds. This is only relevant for static surveys using a scanner with Risley prisms.")
     scene.scannerStgs_pulse_freq = IntProperty(name="Pulse Frequency", default=300000, update=update_scanner_settings, description="Pulse repetition frequency: number of laser pulses per second")
     scene.scannerStgs_scan_angle = FloatProperty(name="Half Scan Angle", default=90, update=update_scanner_settings, description="(Vertical) half scan angle in degrees. A Scan Angle of 30 corresponds to ± 30° (60° swath)")
     scene.scannerStgs_min_vertical_angle = FloatProperty(name="Min Vertical Angle", default=-40, min=-90, max=90, update=update_scanner_settings, description="Independent minimum and maximum vertical scan angle. Can be positive or negative. Scan Angle=30 would correspond to 'Min Vertical Angle'=-30 and 'Max Vertical Angle' = 30")
@@ -283,9 +341,14 @@ def unregister():
     del scene.platform_mode
     del scene.platform_speed
     del scene.scannerStgs_name
+    del scene.scanner_info_type
+    del scene.scanner_info_family
+    del scene.scanner_info_optics_type
+    del scene.scannerStgs_advanced_enabled
     del scene.scannerStgs_head_rotation
     del scene.scannerStgs_rotation_start_angle
     del scene.scannerStgs_rotation_stop_angle
+    del scene.scannerStgs_max_duration
     del scene.scannerStgs_pulse_freq
     del scene.scannerStgs_scan_angle
     del scene.scannerStgs_min_vertical_angle
@@ -312,24 +375,11 @@ def unregister():
     del bpy.types.Material.helios_use_reflectance
     del bpy.types.Material.helios_reflectance
 
-    unregister_class(ImportHeliosRootFolder)
-    unregister_class(ImportSceneOperator)
-    unregister_class(ImportPlatformOperator)
-    unregister_class(SetRotationAnglesFromSelectionOperator)
-    unregister_class(UpdateScannerFOVPreviewOperator)
-    unregister_class(ClearScannerFOVPreviewOperator)
-    unregister_class(ScannerSettingsToPlatformOperator)
-    unregister_class(CreateHeliosScriptOperator)
-    unregister_class(HELIOSPanel)
-    unregister_class(HELIOS_Scene_SubPanel)
-    unregister_class(HELIOS_Scanner_Advanced_SubPanel)
-    unregister_class(HELIOS_Scanner_SubPanel)
-    unregister_class(HELIOS_Platform_SubPanel)
-    unregister_class(HELIOS_Material_SubPanel)
-    unregister_class(HELIOS_Survey_SubPanel)
-    unregister_class(HELIOS_ExportScript_SubPanel)
-    unregister_class(WaypointItem)
-    unregister_class(HELIOSAddonPreferences)
+    for cls in reversed(addon_classes()):
+        try:
+            unregister_class(cls)
+        except RuntimeError:
+            pass
 
 class WaypointItem(bpy.types.PropertyGroup):
     # This vector property stores the X, Y, Z

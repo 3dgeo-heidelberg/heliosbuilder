@@ -63,14 +63,19 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
             col.label(text=f"Type: {scanner_info['name']}")
             col.label(text=f"Family: {scanner_info['family']} | Optics: {scanner_info['optics']}")
 
+        has_fixed_cone = get_fixed_cone_half_angle(scene) is not None
+
         col.separator()
         col.label(text="Horizontal orientation:")
 
         row = col.row(align=True)
         row_split = row.split(factor=0.9, align=True)
         left_side = row_split.row(align=True)
-        left_side.prop(scene, "scannerStgs_rotation_start_angle", text="Start")
-        left_side.prop(scene, "scannerStgs_rotation_stop_angle", text="Stop")
+        if has_fixed_cone:
+            left_side.prop(scene, "scannerStgs_rotation_start_angle", text="Center")
+        else:
+            left_side.prop(scene, "scannerStgs_rotation_start_angle", text="Start")
+            left_side.prop(scene, "scannerStgs_rotation_stop_angle", text="Stop")
         row_split.label(text="   °")
 
         col.label(text="Vertical orientation:")
@@ -78,12 +83,28 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
         row = col.row(align=True)
         row_split = row.split(factor=0.9, align=True)
         left_side = row_split.row(align=True)
-        left_side.prop(scene, "scannerStgs_min_vertical_angle", text="Min")
-        left_side.prop(scene, "scannerStgs_max_vertical_angle", text="Max")
+        if has_fixed_cone:
+            left_side.prop(scene, "scannerStgs_min_vertical_angle", text="Center")
+        else:
+            left_side.prop(scene, "scannerStgs_min_vertical_angle", text="Min")
+            left_side.prop(scene, "scannerStgs_max_vertical_angle", text="Max")
         row_split.label(text="   °")
 
-        row = col.row(align=True)
+        if has_fixed_cone:
+            col.label(text="Scan duration:")
+            row = col.row(align=True)
+            row_split = row.split(factor=0.9, align=True)
+            left_side = row_split.row(align=True)
+            left_side.prop(scene, "scannerStgs_max_duration", text="Time")
+            row_split.label(text="   s")
+
+
+        # Just a button to execute the tripod positioning without file import
+        row = layout.row(align=True)
+        row.scale_y = 1.2
+        row.separator(factor=1.0)
         row.operator(SetRotationAnglesFromSelectionOperator.bl_idname, text="Set angles from selection", icon='GRID')
+        row.separator(factor=1.0)
 
         col.separator()
         col.prop(scene, "scannerFov_preview_enabled", text="Show FOV preview")
@@ -93,73 +114,12 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
             row_split = row.split(factor=0.9, align=True)
             left_side = row_split.row(align=True)
             left_side.prop(scene, "scannerFov_preview_range", text="Range")
-            row_split.label(text="m")
+            row_split.label(text="   m")
 
         # row = col.row(align=True)
         # row.operator(UpdateScannerFOVPreviewOperator.bl_idname, text="Update FOV preview", icon='HIDE_OFF')
         # row.operator(ClearScannerFOVPreviewOperator.bl_idname, text="", icon='TRASH')
 
-
-class HELIOS_Scanner_Advanced_SubPanel(bpy.types.Panel):
-    bl_label = "Advanced Scanner Settings"
-    bl_idname = "VIEW3D_PT_HELIOS_Scanner_Advanced"
-    bl_parent_id = "VIEW3D_PT_HELIOS"
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'UI'
-    bl_options = {'DEFAULT_CLOSED'}
-
-    def draw(self, context):
-        layout = self.layout
-        scene = context.scene
-
-        if scene.helios_root == "" or scene.scannerStgs_name == "":
-            layout.label(text="")
-            return
-
-        col = layout.column(align=True)
-        col.label(text="Rotation:")
-
-        row = col.row(align=True)
-        row_split = row.split(factor=0.9, align=True)
-        left_side = row_split.row(align=True)
-        left_side.prop(scene, "scannerStgs_head_rotation", text="Head rotation")
-        row_split.label(text="°/s")
-
-        col.separator()
-        col.label(text="Laser properties:")
-
-        row = col.row(align=True)
-        row_split = row.split(factor=0.9, align=True)
-        left_side = row_split.row(align=True)
-        left_side.prop(scene, "scannerStgs_pulse_freq", text="Pulse frequency")
-        row_split.label(text="Hz")
-
-        row = col.row(align=True)
-        row_split = row.split(factor=0.9, align=True)
-        left_side = row_split.row(align=True)
-        left_side.prop(scene, "scannerStgs_scan_angle", text="Scan angle")
-        row_split.label(text="   °")
-        
-        col.separator()
-        row = col.row(align=True)
-        row_split = row.split(factor=0.9, align=True)
-        left_side = row_split.row(align=True)
-        left_side.prop(scene, "scannerStgs_scan_freq", text="Scan frequency")
-        row_split.label(text="Hz")
-        
-        row = col.row(align=True)
-        row_split = row.split(factor=0.9, align=True)
-        left_side = row_split.row(align=True)
-        left_side.prop(scene, "scannerStgs_vertical_res", text="V-Res")
-        left_side.prop(scene, "scannerStgs_horizontal_res", text="H-Res")
-        row_split.label(text="   °")
-
-        col.separator()
-        row = col.row(align=True)
-        row_split = row.split(factor=0.9, align=True)
-        left_side = row_split.row(align=True)
-        left_side.prop(scene, "scannerStgs_beam_divergence_angle", text="Beam Divergence")
-        row_split.label(text="rad")
 
 class HELIOS_Platform_SubPanel(bpy.types.Panel):
     bl_label = "Platform Configuration"  # This text appears next to the arrow
@@ -261,7 +221,7 @@ class HELIOS_Material_SubPanel(bpy.types.Panel):
         self.draw_helios_material_properties(material_box, material)
 
 class HELIOS_Survey_SubPanel(bpy.types.Panel):
-    bl_label = "Survey Configuration"  # This text appears next to the arrow
+    bl_label = "Output Configuration"  # This text appears next to the arrow
     bl_idname = "VIEW3D_PT_HELIOS_Survey"
     bl_parent_id = "VIEW3D_PT_HELIOS"    # This creates the arrow link
     bl_space_type = 'VIEW_3D'
@@ -284,6 +244,70 @@ class HELIOS_Survey_SubPanel(bpy.types.Panel):
         split = layout.split(factor=0.35)
         split.label(text="Log Verbosity:")
         split.prop(scene, "verbosity_dropdown", text="")
+
+class HELIOS_Scanner_Advanced_SubPanel(bpy.types.Panel):
+    bl_label = "Advanced Scanner Settings"
+    bl_idname = "VIEW3D_PT_HELIOS_Scanner_Advanced"
+    bl_parent_id = "VIEW3D_PT_HELIOS"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw(self, context):
+        layout = self.layout
+        scene = context.scene
+
+        if scene.helios_root == "" or scene.scannerStgs_name == "":
+            layout.label(text="")
+            return
+
+        layout.prop(scene, "scannerStgs_advanced_enabled", text="Use advanced scanner settings")
+
+        col = layout.column(align=True)
+        col.enabled = scene.scannerStgs_advanced_enabled
+        col.label(text="Beam spacing:")
+
+        row = col.row(align=True)
+        row_split = row.split(factor=0.9, align=True)
+        left_side = row_split.row(align=True)
+        left_side.prop(scene, "scannerStgs_head_rotation", text="Head rotation")
+        row_split.label(text="°/s")
+        
+        row = col.row(align=True)
+        row_split = row.split(factor=0.9, align=True)
+        left_side = row_split.row(align=True)
+        left_side.prop(scene, "scannerStgs_scan_freq", text="Scan frequency")
+        row_split.label(text="Hz")
+        
+        col.separator()
+        row = col.row(align=True)
+        row_split = row.split(factor=0.9, align=True)
+        left_side = row_split.row(align=True)
+        left_side.prop(scene, "scannerStgs_horizontal_res", text="H-Res")
+        left_side.prop(scene, "scannerStgs_vertical_res", text="V-Res")
+        row_split.label(text="   °")
+
+        col.separator()
+        col.label(text="Laser properties:")
+
+        row = col.row(align=True)
+        row_split = row.split(factor=0.9, align=True)
+        left_side = row_split.row(align=True)
+        left_side.prop(scene, "scannerStgs_pulse_freq", text="Pulse frequency")
+        row_split.label(text="Hz")
+
+        row = col.row(align=True)
+        row_split = row.split(factor=0.9, align=True)
+        left_side = row_split.row(align=True)
+        left_side.prop(scene, "scannerStgs_scan_angle", text="Scan angle")
+        row_split.label(text="   °")
+
+        col.separator()
+        row = col.row(align=True)
+        row_split = row.split(factor=0.9, align=True)
+        left_side = row_split.row(align=True)
+        left_side.prop(scene, "scannerStgs_beam_divergence_angle", text="Beam Divergence")
+        row_split.label(text="rad")
 
 class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
     bl_label = "Export script"
@@ -312,4 +336,3 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
         row.operator(CreateHeliosScriptOperator.bl_idname, text="Create", icon='FILE_SCRIPT')
         row.separator(factor=1.0)
         row.separator(factor=1.0)
-
