@@ -17,6 +17,13 @@ bl_info = {
     "category": "Science",
 }
 
+_syncing_platform_to_scene = False
+_last_platform_sync_signature = None
+
+
+def platform_sync_suppressed():
+    return _syncing_platform_to_scene
+
 
 def update_helios_root(self, context):
     set_persisted_helios_root(context, self.helios_root)
@@ -68,6 +75,10 @@ def update_scanner_info(scene):
 
 def update_scanner_profile(self, context):
     scene = context.scene
+    if platform_sync_suppressed():
+        update_scanner_info(scene)
+        return
+
     update_scanner_info(scene)
     apply_scanner_profile_to_scene(scene, scene.scannerStgs_name)
     ScannerSettingsToPlatformOperator.execute(self, context)
@@ -75,6 +86,9 @@ def update_scanner_profile(self, context):
 
 def update_scanner_settings(self, context):
     scene = context.scene
+    if platform_sync_suppressed():
+        return
+
     if get_fixed_cone_half_angle(scene) is not None:
         if scene.scannerStgs_rotation_stop_angle != scene.scannerStgs_rotation_start_angle:
             scene.scannerStgs_rotation_stop_angle = scene.scannerStgs_rotation_start_angle
@@ -82,6 +96,61 @@ def update_scanner_settings(self, context):
             scene.scannerStgs_max_vertical_angle = scene.scannerStgs_min_vertical_angle
 
     ScannerSettingsToPlatformOperator.execute(self, context)
+
+
+def update_platform_type(self, context):
+    scene = context.scene
+    if platform_sync_suppressed():
+        return
+
+    platform_type = scene.helios_platform_type
+    scene.platform_mode = platform_mode_from_name(platform_type)
+
+    platform_obj = active_platform_object_for_ui_sync(context)
+    if platform_obj is None:
+        return
+
+    platform_obj["helios_platform_type"] = platform_type
+    platform_obj["platform_mode"] = scene.platform_mode
+    if scene.platform_mode != "TLS":
+        platform_obj["platform_speed"] = scene.platform_speed
+    if getattr(scene, "scannerFov_preview_enabled", False):
+        refresh_scanner_fov_previews(context)
+
+
+def update_platform_speed(self, context):
+    scene = context.scene
+    if platform_sync_suppressed():
+        return
+
+    platform_obj = active_platform_object_for_ui_sync(context)
+    if platform_obj is None:
+        return
+
+    platform_mode = platform_obj.get("platform_mode", scene.platform_mode)
+    if platform_mode == "TLS" or platform_obj.name.lower().startswith("platform_tripod"):
+        return
+
+    platform_obj["platform_speed"] = scene.platform_speed
+
+
+def update_tripod_position(self, context):
+    scene = context.scene
+    if platform_sync_suppressed():
+        return
+
+    platform_obj = active_platform_object_for_ui_sync(context)
+    if platform_obj is None:
+        return
+
+    platform_mode = platform_obj.get("platform_mode")
+    is_tripod = platform_mode == "TLS" or platform_obj.name.lower().startswith("platform_tripod")
+    if not is_tripod:
+        return
+
+    platform_obj.location = (scene.tripod_x, scene.tripod_y, scene.tripod_z)
+    if getattr(scene, "scannerFov_preview_enabled", False):
+        refresh_scanner_fov_previews(context)
 
 
 def update_scanner_fov_preview(self, context):
@@ -111,6 +180,203 @@ def refresh_scanner_fov_preview_on_frame_change(scene, *_args):
 @persistent
 def restore_helios_root_after_load(_dummy):
     sync_persisted_helios_root_to_scenes()
+
+
+def is_platform_object_for_ui_sync(obj):
+    return bool(
+        obj
+        and obj.name.lower().startswith("platform_")
+        and not is_scanner_fov_preview_object(obj)
+    )
+
+
+def object_is_selected_for_ui_sync(obj):
+    if obj is None:
+        return False
+
+    try:
+        return bool(obj.select_get())
+    except Exception:
+        return False
+
+
+def active_platform_object_for_ui_sync(context):
+    active_obj = getattr(context, "active_object", None)
+    if (
+        is_platform_object_for_ui_sync(active_obj)
+        and object_is_selected_for_ui_sync(active_obj)
+    ):
+        return active_obj
+
+    view_layer = getattr(context, "view_layer", None)
+    if view_layer is not None:
+        active_obj = getattr(view_layer.objects, "active", None)
+        if (
+            is_platform_object_for_ui_sync(active_obj)
+            and object_is_selected_for_ui_sync(active_obj)
+        ):
+            return active_obj
+
+    for obj in getattr(context, "selected_objects", []):
+        if is_platform_object_for_ui_sync(obj):
+            return obj
+
+    return None
+
+
+def normalized_platform_sync_value(value):
+    if isinstance(value, float):
+        return round(value, 6)
+    if isinstance(value, (int, bool, str)) or value is None:
+        return value
+    if hasattr(value, "to_list"):
+        return tuple(normalized_platform_sync_value(item) for item in value.to_list())
+    if isinstance(value, (list, tuple)):
+        return tuple(normalized_platform_sync_value(item) for item in value)
+    return repr(value)
+
+
+def platform_ui_sync_signature(platform_obj):
+    prop_keys = (
+        "platform_mode",
+        "helios_platform_type",
+        "platform_speed",
+        "scannerStgs_name",
+        "scannerStgs_advanced_enabled",
+        *BASIC_SCANNER_SETTING_KEYS,
+        *ADVANCED_SCANNER_SETTING_KEYS,
+    )
+    prop_values = tuple(
+        normalized_platform_sync_value(platform_obj.get(key))
+        for key in prop_keys
+    )
+    return (
+        platform_obj.name,
+        object_is_selected_for_ui_sync(platform_obj),
+        tuple(round(value, 6) for value in platform_obj.location),
+        prop_values,
+    )
+
+
+def set_scene_prop_if_present(scene, platform_obj, key):
+    if key not in platform_obj or not hasattr(scene, key):
+        return
+
+    value = platform_obj[key]
+    if key == "scannerStgs_advanced_enabled":
+        value = bool(value)
+    elif key == "scannerStgs_pulse_freq":
+        value = int(value)
+    elif key.startswith("scanner_info_"):
+        value = str(value)
+    else:
+        value = float(value)
+
+    if getattr(scene, key) != value:
+        setattr(scene, key, value)
+
+
+def tag_view3d_ui_redraw(context):
+    screen = getattr(context, "screen", None)
+    if screen is None:
+        return
+
+    for area in screen.areas:
+        if area.type == 'VIEW_3D':
+            area.tag_redraw()
+
+
+def sync_scene_from_platform_object(context, platform_obj, force=False, redraw=True):
+    global _syncing_platform_to_scene
+    global _last_platform_sync_signature
+
+    if platform_obj is None or platform_sync_suppressed():
+        return
+
+    scene = context.scene
+    signature = platform_ui_sync_signature(platform_obj)
+    if not force and signature == _last_platform_sync_signature:
+        return
+
+    _syncing_platform_to_scene = True
+    try:
+        platform_mode = platform_obj.get("platform_mode")
+        if not platform_mode and platform_obj.name.lower().startswith("platform_tripod"):
+            platform_mode = "TLS"
+        if platform_mode and scene.platform_mode != platform_mode:
+            scene.platform_mode = platform_mode
+
+        platform_type = platform_obj.get("helios_platform_type")
+        if not platform_type and platform_mode == "TLS":
+            platform_type = "tripod"
+        if platform_type and scene.helios_platform_type != platform_type:
+            safe_set_enum_property(scene, "helios_platform_type", platform_type)
+
+        if platform_mode == "TLS" or platform_obj.name.lower().startswith("platform_tripod"):
+            scene.tripod_x = platform_obj.location.x
+            scene.tripod_y = platform_obj.location.y
+            scene.tripod_z = platform_obj.location.z
+        elif "platform_speed" in platform_obj:
+            scene.platform_speed = float(platform_obj["platform_speed"])
+
+        scanner_name = platform_obj.get("scannerStgs_name")
+        if scanner_name:
+            if scene.scannerStgs_name != scanner_name:
+                if safe_set_enum_property(scene, "scannerStgs_name", scanner_name):
+                    update_scanner_info(scene)
+            else:
+                update_scanner_info(scene)
+
+        for key in (
+            "scannerStgs_advanced_enabled",
+            *BASIC_SCANNER_SETTING_KEYS,
+            *ADVANCED_SCANNER_SETTING_KEYS,
+        ):
+            set_scene_prop_if_present(scene, platform_obj, key)
+
+        if "waypoints" in platform_obj and platform_mode != "TLS":
+            scene.waypoints.clear()
+            for waypoint in platform_obj["waypoints"]:
+                item = scene.waypoints.add()
+                item.co = [float(waypoint[0]), float(waypoint[1]), float(waypoint[2])]
+
+        _last_platform_sync_signature = signature
+        if redraw:
+            tag_view3d_ui_redraw(context)
+    finally:
+        _syncing_platform_to_scene = False
+
+
+def sync_active_platform_to_scene(context=None, force=False, redraw=True):
+    global _last_platform_sync_signature
+
+    if context is None:
+        context = bpy.context
+    if getattr(context, "scene", None) is None:
+        return
+
+    platform_obj = active_platform_object_for_ui_sync(context)
+    if platform_obj is None:
+        _last_platform_sync_signature = None
+        return
+
+    sync_scene_from_platform_object(context, platform_obj, force=force, redraw=redraw)
+
+
+@persistent
+def sync_active_platform_to_scene_on_depsgraph(_scene, *_args):
+    try:
+        sync_active_platform_to_scene(bpy.context)
+    except Exception:
+        pass
+
+
+def sync_active_platform_to_scene_timer():
+    try:
+        sync_active_platform_to_scene(bpy.context)
+    except Exception:
+        pass
+    return 0.2
 
 
 class HELIOSAddonPreferences(bpy.types.AddonPreferences):
@@ -201,6 +467,7 @@ def register():
     scene.helios_platform_type = EnumProperty(
         name="Platform type",
         description="Type of platform to import",
+        update=update_platform_type,
         items=get_platform_items
     )
 
@@ -232,7 +499,10 @@ def register():
 
     scene.waypoints = CollectionProperty(type=WaypointItem)
     scene.platform_mode = StringProperty(name="Platform Mode", default="TLS", description="Type of platform: TLS (tripod), MLS (mobile laser scanning), ULS (unmanned laser scanning), ALS (airborne laser scanning)")
-    scene.platform_speed = FloatProperty(name="Speed", default=3, precision=3, description="Speed of the platform in meters per second.")
+    scene.platform_speed = FloatProperty(name="Speed", default=3, precision=3, update=update_platform_speed, description="Speed of the platform in meters per second.")
+    scene.tripod_x = FloatProperty(name="Tripod X", default=0.0, update=update_tripod_position)
+    scene.tripod_y = FloatProperty(name="Tripod Y", default=0.0, update=update_tripod_position)
+    scene.tripod_z = FloatProperty(name="Tripod Z", default=0.0, update=update_tripod_position)
     
     scene.scannerStgs_name = EnumProperty(
         name="Predefined Scanners",
@@ -325,7 +595,19 @@ def register():
         precision=3,
     )
 
+    if sync_active_platform_to_scene_on_depsgraph not in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.append(sync_active_platform_to_scene_on_depsgraph)
+
+    try:
+        timer_registered = bpy.app.timers.is_registered(sync_active_platform_to_scene_timer)
+    except Exception:
+        timer_registered = False
+    if not timer_registered:
+        bpy.app.timers.register(sync_active_platform_to_scene_timer, persistent=True)
+
 def unregister():
+    global _last_platform_sync_signature
+
     scene = bpy.types.Scene
 
     if restore_helios_root_after_load in bpy.app.handlers.load_post:
@@ -333,6 +615,16 @@ def unregister():
 
     if refresh_scanner_fov_preview_on_frame_change in bpy.app.handlers.frame_change_post:
         bpy.app.handlers.frame_change_post.remove(refresh_scanner_fov_preview_on_frame_change)
+
+    if sync_active_platform_to_scene_on_depsgraph in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.remove(sync_active_platform_to_scene_on_depsgraph)
+
+    try:
+        if bpy.app.timers.is_registered(sync_active_platform_to_scene_timer):
+            bpy.app.timers.unregister(sync_active_platform_to_scene_timer)
+    except Exception:
+        pass
+    _last_platform_sync_signature = None
 
     del scene.helios_root
     del scene.helios_platform_type
@@ -343,6 +635,9 @@ def unregister():
     del scene.waypoints
     del scene.platform_mode
     del scene.platform_speed
+    del scene.tripod_x
+    del scene.tripod_y
+    del scene.tripod_z
     del scene.scannerStgs_name
     del scene.scanner_info_type
     del scene.scanner_info_family

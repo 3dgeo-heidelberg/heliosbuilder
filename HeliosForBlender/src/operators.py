@@ -1306,38 +1306,50 @@ class ScannerSettingsToPlatformOperator(bpy.types.Operator):
             if obj.name.lower().startswith("platform_")
             and not helios_utils.is_scanner_fov_preview_object(obj)
         ]
-        if not selected_platform_objs:
+        active_obj = getattr(context.view_layer.objects, "active", None)
+        if (
+            active_obj in selected_platform_objs
+            and active_obj.name.lower().startswith("platform_")
+            and not helios_utils.is_scanner_fov_preview_object(active_obj)
+        ):
+            target_platform_objs = [active_obj]
+        else:
+            target_platform_objs = selected_platform_objs
+
+        if not target_platform_objs:
             if getattr(scene, "scannerFov_preview_enabled", False):
                 helios_utils.refresh_scanner_fov_previews(context)
             return {'FINISHED'}
         
-        for obj in context.selected_objects:
-            if obj.name.lower().startswith("platform_") and not helios_utils.is_scanner_fov_preview_object(obj):
-                # Update custom properties
-                try:
-                    obj["waypoints"] = [list([item.co[0], item.co[1], item.co[2]]) for item in scene.waypoints]
-                except Exception as e:
-                    pass
-                obj["scannerStgs_advanced_enabled"] = scene.scannerStgs_advanced_enabled
-                obj["scannerStgs_head_rotation"] = scene.scannerStgs_head_rotation
-                obj["scannerStgs_rotation_start_angle"] = scene.scannerStgs_rotation_start_angle
-                obj["scannerStgs_rotation_stop_angle"] = scene.scannerStgs_rotation_stop_angle
-                obj["scannerStgs_max_duration"] = scene.scannerStgs_max_duration
-                obj["scannerStgs_pulse_freq"] = scene.scannerStgs_pulse_freq
-                obj["scannerStgs_scan_angle"] = scene.scannerStgs_scan_angle
-                obj["scannerStgs_min_vertical_angle"] = scene.scannerStgs_min_vertical_angle
-                obj["scannerStgs_max_vertical_angle"] = scene.scannerStgs_max_vertical_angle
-                obj["scannerStgs_scan_freq"] = scene.scannerStgs_scan_freq
-                obj["scannerStgs_vertical_res"] = scene.scannerStgs_vertical_res
-                obj["scannerStgs_horizontal_res"] = scene.scannerStgs_horizontal_res
-                obj["scannerStgs_beam_divergence_angle"] = scene.scannerStgs_beam_divergence_angle
+        for obj in target_platform_objs:
+            # Update custom properties
+            try:
+                obj["waypoints"] = [list([item.co[0], item.co[1], item.co[2]]) for item in scene.waypoints]
+            except Exception as e:
+                pass
+            obj["scannerStgs_advanced_enabled"] = scene.scannerStgs_advanced_enabled
+            obj["scannerStgs_head_rotation"] = scene.scannerStgs_head_rotation
+            obj["scannerStgs_rotation_start_angle"] = scene.scannerStgs_rotation_start_angle
+            obj["scannerStgs_rotation_stop_angle"] = scene.scannerStgs_rotation_stop_angle
+            obj["scannerStgs_max_duration"] = scene.scannerStgs_max_duration
+            obj["scannerStgs_pulse_freq"] = scene.scannerStgs_pulse_freq
+            obj["scannerStgs_scan_angle"] = scene.scannerStgs_scan_angle
+            obj["scannerStgs_min_vertical_angle"] = scene.scannerStgs_min_vertical_angle
+            obj["scannerStgs_max_vertical_angle"] = scene.scannerStgs_max_vertical_angle
+            obj["scannerStgs_scan_freq"] = scene.scannerStgs_scan_freq
+            obj["scannerStgs_vertical_res"] = scene.scannerStgs_vertical_res
+            obj["scannerStgs_horizontal_res"] = scene.scannerStgs_horizontal_res
+            obj["scannerStgs_beam_divergence_angle"] = scene.scannerStgs_beam_divergence_angle
 
-                #obj["scannerStgs_name"] = dict_scanners[scene.scannerStgs_name.lower()]
-                obj["scannerStgs_name"] = scene.scannerStgs_name
-                obj["scanner_info_type"] = scene.scanner_info_type
-                obj["scanner_info_family"] = scene.scanner_info_family
-                obj["scanner_info_optics_type"] = scene.scanner_info_optics_type
-                obj["helios_platform_type"] = scene.helios_platform_type
+            #obj["scannerStgs_name"] = dict_scanners[scene.scannerStgs_name.lower()]
+            obj["scannerStgs_name"] = scene.scannerStgs_name
+            obj["scanner_info_type"] = scene.scanner_info_type
+            obj["scanner_info_family"] = scene.scanner_info_family
+            obj["scanner_info_optics_type"] = scene.scanner_info_optics_type
+            obj["platform_mode"] = scene.platform_mode
+            obj["helios_platform_type"] = scene.helios_platform_type
+            if scene.platform_mode != "TLS":
+                obj["platform_speed"] = scene.platform_speed
 
         if getattr(scene, "scannerFov_preview_enabled", False):
             helios_utils.refresh_scanner_fov_previews(context)

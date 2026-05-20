@@ -1,6 +1,22 @@
 import bpy
+import sys
 from .operators import *
 from .utils import *
+
+
+def sync_active_platform_for_panel_draw(context):
+    addon_module = sys.modules.get(__package__)
+    sync = getattr(addon_module, "sync_active_platform_to_scene", None)
+    if sync is None:
+        return
+
+    try:
+        sync(context, force=True, redraw=False)
+    except TypeError:
+        sync(context, force=True)
+    except Exception:
+        pass
+
 
 class HELIOSPanel(bpy.types.Panel):
     """
@@ -15,10 +31,6 @@ class HELIOSPanel(bpy.types.Panel):
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
     bl_category = "HELIOS++"
-
-    bpy.types.Scene.tripod_x = bpy.props.FloatProperty(name="Tripod X", default=0.0)
-    bpy.types.Scene.tripod_y = bpy.props.FloatProperty(name="Tripod Y", default=0.0)
-    bpy.types.Scene.tripod_z = bpy.props.FloatProperty(name="Tripod Z", default=0.0)
 
     def draw(self, context):
         layout = self.layout
@@ -57,6 +69,7 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
     bl_region_type = 'UI'
 
     def draw(self, context):
+        sync_active_platform_for_panel_draw(context)
         layout = self.layout
         scene = context.scene
 
@@ -139,6 +152,7 @@ class HELIOS_Platform_SubPanel(bpy.types.Panel):
     bl_options = {'DEFAULT_CLOSED'}     # The arrow starts closed
 
     def draw(self, context):
+        sync_active_platform_for_panel_draw(context)
         layout = self.layout
         scene = context.scene
         current_scannerStgs_name = scene.scannerStgs_name
