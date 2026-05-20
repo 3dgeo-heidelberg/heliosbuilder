@@ -1,8 +1,0 @@
-vehicle:
-https://sketchfab.com/3d-models/lowpoly-generic-suv-edc994ad28ed438cb365c0e0389ac177
-
-drone:
-https://sketchfab.com/3d-models/quadcopter-drone-fd56b6831c6f4e35b7f9660c29f2ffcd
-
-plane:
-https://sketchfab.com/3d-models/cessna-172-8e8d0a8eefe544eea7c5169c1de2d7c9#download
