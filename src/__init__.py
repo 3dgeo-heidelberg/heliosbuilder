@@ -99,23 +99,31 @@ def update_scanner_settings(self, context):
 
 
 def update_platform_type(self, context):
+    global _syncing_platform_to_scene
+
     scene = context.scene
     if platform_sync_suppressed():
         return
 
-    platform_type = scene.helios_platform_type
-    scene.platform_mode = platform_mode_from_name(platform_type)
-
     platform_obj = active_platform_object_for_ui_sync(context)
-    if platform_obj is None:
+    locked_platform_type = platform_type_from_platform_object(platform_obj)
+    if platform_obj is not None:
+        platform_mode = platform_obj.get("platform_mode") or platform_mode_from_name(locked_platform_type)
+        if platform_mode and scene.platform_mode != platform_mode:
+            scene.platform_mode = platform_mode
+
+        if locked_platform_type and scene.helios_platform_type != locked_platform_type:
+            _syncing_platform_to_scene = True
+            try:
+                safe_set_enum_property(scene, "helios_platform_type", locked_platform_type)
+            finally:
+                _syncing_platform_to_scene = False
+            tag_view3d_ui_redraw(context)
+
         return
 
-    platform_obj["helios_platform_type"] = platform_type
-    platform_obj["platform_mode"] = scene.platform_mode
-    if scene.platform_mode != "TLS":
-        platform_obj["platform_speed"] = scene.platform_speed
-    if getattr(scene, "scannerFov_preview_enabled", False):
-        refresh_scanner_fov_previews(context)
+    platform_type = scene.helios_platform_type
+    scene.platform_mode = platform_mode_from_name(platform_type)
 
 
 def update_platform_speed(self, context):
@@ -165,7 +173,7 @@ def should_refresh_scanner_fov_preview_for_scene(scene):
     return bool(
         scene
         and getattr(scene, "scannerFov_preview_enabled", False)
-        and getattr(scene, "platform_mode", "").upper() in {"MLS", "ALS"}
+        and getattr(scene, "platform_mode", "").upper() in {"MLS", "ULS", "ALS"}
     )
 
 
@@ -220,6 +228,21 @@ def active_platform_object_for_ui_sync(context):
     for obj in getattr(context, "selected_objects", []):
         if is_platform_object_for_ui_sync(obj):
             return obj
+
+    return None
+
+
+def platform_type_from_platform_object(platform_obj):
+    if platform_obj is None:
+        return None
+
+    platform_type = platform_obj.get("helios_platform_type")
+    if platform_type:
+        return platform_type
+
+    platform_mode = platform_obj.get("platform_mode")
+    if platform_mode == "TLS" or platform_obj.name.lower().startswith("platform_tripod"):
+        return "tripod"
 
     return None
 
@@ -306,9 +329,7 @@ def sync_scene_from_platform_object(context, platform_obj, force=False, redraw=T
         if platform_mode and scene.platform_mode != platform_mode:
             scene.platform_mode = platform_mode
 
-        platform_type = platform_obj.get("helios_platform_type")
-        if not platform_type and platform_mode == "TLS":
-            platform_type = "tripod"
+        platform_type = platform_type_from_platform_object(platform_obj)
         if platform_type and scene.helios_platform_type != platform_type:
             safe_set_enum_property(scene, "helios_platform_type", platform_type)
 

@@ -648,48 +648,36 @@ class ImportSceneOperator(bpy.types.Operator, ImportHelper):
                 window.cursor_modal_restore()
 
 
-class ImportFromScript(bpy.types.Operator, ImportHelper):
-    """Import scene objects and survey settings from a HELIOS Python script."""
+class PlatformImportHelpers:
+    def get_platform_placeholder_height(self, context, default_height=1.5):
+        scene = getattr(context, "scene", None)
+        platform = helios_utils.get_platform_definition(
+            getattr(scene, "helios_root", ""),
+            getattr(scene, "helios_platform_type", ""),
+        )
+        scanner_mount = platform.find("scannerMount") if platform is not None else None
+        mount_height = (
+            helios_utils.parse_xml_float(scanner_mount.get("z"))
+            if scanner_mount is not None
+            else 0.0
+        )
+        return max(default_height, mount_height)
 
-    bl_idname = "import_scene.heliosscript"
-    bl_label = "Import from script"
-
-    filename_ext = ".py"
-    filter_glob: StringProperty(default="*.py", options={'HIDDEN'})
-
-    def import_scene_part_objects(self, context, scene_part_paths):
-        imported_count = 0
-        warnings = []
-
-        for scene_part_path in scene_part_paths:
-            object_name = os.path.splitext(os.path.basename(scene_part_path))[0].lower()
-            if object_name.startswith("platform_"):
-                continue
-
-            if not os.path.exists(scene_part_path):
-                warnings.append(f"Scene part not found: {scene_part_path}")
-                continue
-
-            bpy.ops.object.select_all(action='DESELECT')
-            try:
-                bpy.ops.wm.obj_import(
-                    filepath=scene_part_path,
-                    up_axis='Z',
-                    forward_axis='Y',
-                )
-                imported_count += len(context.selected_objects)
-            except Exception as exc:
-                warnings.append(f"Could not import {scene_part_path}: {exc}")
-
-        return imported_count, warnings
-
-    def create_platform_placeholder(self, context, name, mode, location):
+    def create_platform_placeholder(self, context, name, mode, location=(0, 0, 0), height=1.5, radius=2.4):
+        height = self.get_platform_placeholder_height(context, height)
         bpy.ops.object.select_all(action='DESELECT')
-        radius = 1.0 if mode == "TLS" else 2.4
-        bpy.ops.mesh.primitive_uv_sphere_add(radius=radius, location=location)
+        if mode == "TLS":
+            bpy.ops.mesh.primitive_cone_add(vertices=1, radius1=0.4, radius2=0.0, depth=height, location=location)
+        else:
+            bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=radius, depth=height, location=location)
         platform_obj = context.active_object
         platform_obj.name = name
         platform_obj.rotation_mode = 'XYZ'
+        for vertex in platform_obj.data.vertices:
+            vertex.co.z += height / 2
+        platform_obj["helios_platform_placeholder"] = True
+        platform_obj["helios_platform_preview_height"] = height
+        context.scene.platform_mode = mode
         return platform_obj
 
     def import_tripod_platform(self, context, scene, location, warnings):
@@ -732,6 +720,42 @@ class ImportFromScript(bpy.types.Operator, ImportHelper):
             if obj != platform_obj:
                 obj.location = location
         return platform_obj
+
+
+class ImportFromScript(PlatformImportHelpers, bpy.types.Operator, ImportHelper):
+    """Import scene objects and survey settings from a HELIOS Python script."""
+
+    bl_idname = "import_scene.heliosscript"
+    bl_label = "Import from script"
+
+    filename_ext = ".py"
+    filter_glob: StringProperty(default="*.py", options={'HIDDEN'})
+
+    def import_scene_part_objects(self, context, scene_part_paths):
+        imported_count = 0
+        warnings = []
+
+        for scene_part_path in scene_part_paths:
+            object_name = os.path.splitext(os.path.basename(scene_part_path))[0].lower()
+            if object_name.startswith("platform_"):
+                continue
+
+            if not os.path.exists(scene_part_path):
+                warnings.append(f"Scene part not found: {scene_part_path}")
+                continue
+
+            bpy.ops.object.select_all(action='DESELECT')
+            try:
+                bpy.ops.wm.obj_import(
+                    filepath=scene_part_path,
+                    up_axis='Z',
+                    forward_axis='Y',
+                )
+                imported_count += len(context.selected_objects)
+            except Exception as exc:
+                warnings.append(f"Could not import {scene_part_path}: {exc}")
+
+        return imported_count, warnings
 
     def set_animation_interpolation_linear(self, obj):
         try:
@@ -979,7 +1003,7 @@ class ImportFromScript(bpy.types.Operator, ImportHelper):
             if window is not None:
                 window.cursor_modal_restore()
             
-class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
+class ImportPlatformOperator(PlatformImportHelpers, bpy.types.Operator, ImportHelper):
     """
     Specify waypoints to create a linear trajectory and animate a platform.
 
@@ -1018,6 +1042,7 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
         forward_axis = 'Y'
         
         platforms_folder = os.path.join(helios_root, "platforms_obj")
+        platform_obj = None
 
         # Deselect all objects before import
         bpy.ops.object.select_all(action='DESELECT')
@@ -1025,32 +1050,61 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
         # Get the file path of the choosen platform
         match platform_type:
             case 'tripod':
-                platform_path = os.path.join(platforms_folder, "platform_tripod.obj")
-                bpy.ops.wm.obj_import(filepath=platform_path, up_axis=up_axis, forward_axis=forward_axis)
-                scene.platform_mode = "TLS"
+                warnings = []
+                platform_obj = self.import_tripod_platform(
+                    context,
+                    scene,
+                    (scene.tripod_x, scene.tripod_y, scene.tripod_z),
+                    warnings,
+                )
+                if warnings:
+                    self.report({'WARNING'}, "; ".join(warnings))
             case _ if any(x in platform_type for x in ['car', 'vehicle', 'tractor', 'simple']):
-                bpy.ops.mesh.primitive_uv_sphere_add(radius=2.4, location=(0, 0, 0))
-                bpy.context.active_object.name = "Platform_Object"
-                platform_path = None
+                platform_obj = self.create_platform_placeholder(
+                    context,
+                    "Platform_Object",
+                    "MLS",
+                    (0.0, 0.0, 0.0),
+                )
+                # depth = 1.5
+                # bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=2.4, depth=depth, location=(0, 0, 0))
+                # bpy.context.active_object.name = "Platform_Object"
+                # platform_path = None
                 # platform_path = os.path.join(platforms_folder, "platform_car.obj")
-                scene.platform_mode = "MLS"
+                # scene.platform_mode = "MLS"
             case _ if 'copter' in platform_type:
-                bpy.ops.mesh.primitive_uv_sphere_add(radius=2.4, location=(0, 0, 0))
-                bpy.context.active_object.name = "Platform_Object"
-                platform_path = None
+                platform_obj = self.create_platform_placeholder(
+                    context,
+                    "Platform_Object",
+                    "ULS",
+                    (0.0, 0.0, 0.0),
+                    height=0.5,
+                    radius=0.25,
+                )
+                # depth = 1.5
+                # bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=2.4, depth=depth, location=(0, 0, 0))
+                # bpy.context.active_object.name = "Platform_Object"
+                # platform_path = None
                 # platform_path = os.path.join(platforms_folder, "platform_quadcopter.obj")
-                scene.platform_mode = "ULS"
+                # scene.platform_mode = "ULS"
             case 'sr22':
-                bpy.ops.mesh.primitive_uv_sphere_add(radius=2.4, location=(0, 0, 0))
-                bpy.context.active_object.name = "Platform_Object"
-                platform_path = None
+                platform_obj = self.create_platform_placeholder(
+                    context,
+                    "Platform_Object",
+                    "ALS",
+                    (0.0, 0.0, 0.0),
+                )
+                # depth = 1.5
+                # bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=2.4, depth=depth, location=(0, 0, 0))
+                # bpy.context.active_object.name = "Platform_Object"
+                # platform_path = None
                 # platform_path = os.path.join(platforms_folder, "platform_aircraft.obj")
-                scene.platform_mode = "ALS"
+                # scene.platform_mode = "ALS"
         
         # Blender 5 ships the modern OBJ importer.
         # bpy.ops.wm.obj_import(filepath=platform_path, up_axis=up_axis, forward_axis=forward_axis)
         
-        imported_objs = [obj for obj in context.selected_objects]
+        imported_objs = [platform_obj] if platform_obj is not None else [obj for obj in context.selected_objects]
         if not imported_objs:
             self.report({'ERROR'}, "No object imported.")
             return {'CANCELLED'}
@@ -1346,9 +1400,15 @@ class ScannerSettingsToPlatformOperator(bpy.types.Operator):
             obj["scanner_info_type"] = scene.scanner_info_type
             obj["scanner_info_family"] = scene.scanner_info_family
             obj["scanner_info_optics_type"] = scene.scanner_info_optics_type
-            obj["platform_mode"] = scene.platform_mode
-            obj["helios_platform_type"] = scene.helios_platform_type
-            if scene.platform_mode != "TLS":
+            platform_type = obj.get("helios_platform_type")
+            if not platform_type and obj.name.lower().startswith("platform_tripod"):
+                platform_type = "tripod"
+            if not platform_type:
+                platform_type = scene.helios_platform_type
+            platform_mode = obj.get("platform_mode") or platform_mode_from_name(platform_type)
+            obj["helios_platform_type"] = platform_type
+            obj["platform_mode"] = platform_mode
+            if platform_mode != "TLS":
                 obj["platform_speed"] = scene.platform_speed
 
         if getattr(scene, "scannerFov_preview_enabled", False):

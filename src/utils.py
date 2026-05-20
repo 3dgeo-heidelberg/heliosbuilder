@@ -795,12 +795,21 @@ def get_platform_scanner_origin(platform_obj, scene=None):
     scanner_mount_offset = get_platform_scanner_mount_offset(scene, platform_obj)
     if (
         scanner_mount_offset.length == 0.0
-        and platform_obj.name.lower().startswith("platform_tripod")
+        and (
+            platform_obj.name.lower().startswith("platform_tripod")
+            or platform_obj.get("helios_platform_placeholder")
+        )
     ):
-        scanner_mount_offset.z = 1.5
+        scanner_mount_offset.z = float(platform_obj.get("helios_platform_preview_height", 1.5))
 
-    origin.z += scanner_mount_offset.z
     yaw = platform_obj.rotation_euler.z * 180.0 / math.pi
+    yaw_rad = math.radians(yaw)
+    rotated_mount_offset = Vector((
+        scanner_mount_offset.x * math.cos(yaw_rad) - scanner_mount_offset.y * math.sin(yaw_rad),
+        scanner_mount_offset.x * math.sin(yaw_rad) + scanner_mount_offset.y * math.cos(yaw_rad),
+        scanner_mount_offset.z,
+    ))
+    origin += rotated_mount_offset
 
     return origin, yaw
 

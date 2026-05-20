@@ -18,6 +18,18 @@ def sync_active_platform_for_panel_draw(context):
         pass
 
 
+def active_platform_for_panel_draw(context):
+    addon_module = sys.modules.get(__package__)
+    active_platform = getattr(addon_module, "active_platform_object_for_ui_sync", None)
+    if active_platform is None:
+        return None
+
+    try:
+        return active_platform(context)
+    except Exception:
+        return None
+
+
 class HELIOSPanel(bpy.types.Panel):
     """
     HELIOS++ Add-On UI Panel.
@@ -161,7 +173,9 @@ class HELIOS_Platform_SubPanel(bpy.types.Panel):
             layout.label(text="")
             return
 
-        layout.prop(scene, "helios_platform_type", text="Platform")
+        platform_type_row = layout.row()
+        platform_type_row.enabled = active_platform_for_panel_draw(context) is None
+        platform_type_row.prop(scene, "helios_platform_type", text="Platform")
 
         if scene.helios_platform_type == "tripod":
             # add x,y,z entry fields for tripod position
