@@ -1,5 +1,7 @@
 import xml.etree.ElementTree as ET
 import os
+import ast
+import json
 import bpy
 import csv
 import math
@@ -33,6 +35,9 @@ BASIC_SCANNER_SETTING_KEYS = (
     "scanner_info_optics_type",
 )
 
+HELIOS_SCRIPT_METADATA_BEGIN = "# HELIOS_FOR_BLENDER_METADATA_BEGIN"
+HELIOS_SCRIPT_METADATA_END = "# HELIOS_FOR_BLENDER_METADATA_END"
+
 
 def scanner_advanced_settings_enabled(platform_object):
     return bool(platform_object.get("scannerStgs_advanced_enabled", True))
@@ -58,6 +63,423 @@ def scanner_settings_match(reference_platform, platform_object):
         reference_platform[key] == platform_object[key]
         for key in ADVANCED_SCANNER_SETTING_KEYS
     )
+
+
+def ast_call_name(node):
+    """Return a dotted function name for a call node."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        parent_name = ast_call_name(node.value)
+        return f"{parent_name}.{node.attr}" if parent_name else node.attr
+    return ""
+
+
+def ast_string_value(node):
+    """Return a string literal value from an AST node."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    try:
+        value = ast.literal_eval(node)
+    except (TypeError, ValueError, SyntaxError):
+        return None
+    return value if isinstance(value, str) else None
+
+
+def ast_numeric_value(node):
+    """Return the numeric part of a small HELIOS script expression."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        return float(node.value)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+        value = ast_numeric_value(node.operand)
+        if value is None:
+            return None
+        return -value if isinstance(node.op, ast.USub) else value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
+        left_value = ast_numeric_value(node.left)
+        right_value = ast_numeric_value(node.right)
+        if left_value is not None and right_value is None:
+            return left_value
+        if right_value is not None and left_value is None:
+            return right_value
+    try:
+        value = ast.literal_eval(node)
+    except (TypeError, ValueError, SyntaxError):
+        return None
+    return float(value) if isinstance(value, (int, float)) else None
+
+
+def ast_bool_value(node):
+    """Return a boolean literal value from an AST node."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, bool):
+        return node.value
+    if isinstance(node, ast.Name) and node.id in {"True", "False"}:
+        return node.id == "True"
+    try:
+        value = ast.literal_eval(node)
+    except (TypeError, ValueError, SyntaxError):
+        return None
+    return value if isinstance(value, bool) else None
+
+
+def ast_attribute_leaf(node):
+    """Return the final attribute/name of an AST expression."""
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    if isinstance(node, ast.Name):
+        return node.id
+    return None
+
+
+def ast_waypoint_list(node):
+    """Return a list of x/y/z waypoint triples from a literal expression."""
+    try:
+        value = ast.literal_eval(node)
+    except (TypeError, ValueError, SyntaxError):
+        return []
+
+    if not isinstance(value, (list, tuple)):
+        return []
+
+    waypoints = []
+    for point in value:
+        if not isinstance(point, (list, tuple)) or len(point) < 3:
+            return []
+
+        coords = []
+        for coord in point[:3]:
+            if not isinstance(coord, (int, float)):
+                return []
+            coords.append(float(coord))
+        waypoints.append(coords)
+
+    return waypoints
+
+
+def parse_commented_helios_metadata(script_text):
+    """Read the add-on metadata block appended to generated HELIOS scripts."""
+    metadata_lines = []
+    in_metadata_block = False
+
+    for raw_line in script_text.splitlines():
+        stripped_line = raw_line.lstrip()
+        if stripped_line == HELIOS_SCRIPT_METADATA_BEGIN:
+            in_metadata_block = True
+            continue
+        if stripped_line == HELIOS_SCRIPT_METADATA_END:
+            break
+        if not in_metadata_block:
+            continue
+        if not stripped_line.startswith("#"):
+            continue
+
+        metadata_line = stripped_line[1:]
+        if metadata_line.startswith(" "):
+            metadata_line = metadata_line[1:]
+        metadata_lines.append(metadata_line)
+
+    if not metadata_lines:
+        return {}
+
+    metadata_text = "\n".join(metadata_lines).strip()
+    if not metadata_text:
+        return {}
+
+    try:
+        metadata = json.loads(metadata_text)
+    except json.JSONDecodeError:
+        try:
+            metadata = ast.literal_eval(metadata_text)
+        except (TypeError, ValueError, SyntaxError):
+            return {}
+
+    return metadata if isinstance(metadata, dict) else {}
+
+
+def apply_script_metadata(data, metadata):
+    """Overlay explicit HELIOS-for-Blender metadata onto parsed script values."""
+    if not metadata:
+        return
+
+    data["metadata"] = metadata
+    if metadata.get("helios_root"):
+        data["helios_root"] = metadata["helios_root"]
+
+    platform_metadata = metadata.get("platform", {})
+    if isinstance(platform_metadata, dict):
+        if platform_metadata.get("mode"):
+            data["platform_mode"] = platform_metadata["mode"]
+        if platform_metadata.get("type"):
+            data["platform_name"] = platform_metadata["type"]
+        if platform_metadata.get("speed") is not None and platform_metadata.get("mode") != "TLS":
+            data["platform_speed"] = platform_metadata["speed"]
+
+    scanner_metadata = metadata.get("scanner", {})
+    if isinstance(scanner_metadata, dict):
+        if scanner_metadata.get("profile"):
+            data["scanner_name"] = scanner_metadata["profile"]
+        if scanner_metadata.get("advanced_enabled") is not None:
+            data["scanner_advanced_enabled"] = bool(scanner_metadata["advanced_enabled"])
+        if scanner_metadata.get("trajectory_time_interval") is not None:
+            data["scanner_trajectory_time_interval"] = scanner_metadata["trajectory_time_interval"]
+        if scanner_metadata.get("fov_preview_enabled") is not None:
+            data["scanner_fov_preview_enabled"] = bool(scanner_metadata["fov_preview_enabled"])
+
+    output_metadata = metadata.get("output", {})
+    if isinstance(output_metadata, dict):
+        if output_metadata.get("format"):
+            data["format"] = output_metadata["format"]
+        if output_metadata.get("verbosity"):
+            data["verbosity"] = output_metadata["verbosity"]
+        if output_metadata.get("live") is not None:
+            data["live"] = bool(output_metadata["live"])
+
+
+def build_helios_script_metadata(scene, platform_objects):
+    """Build add-on-only metadata for round-tripping generated scripts."""
+    platforms = []
+    for platform_object in platform_objects:
+        platforms.append({
+            "name": platform_object.name,
+            "mode": platform_object.get("platform_mode", scene.platform_mode),
+            "type": platform_object.get("helios_platform_type", scene.helios_platform_type),
+            "scanner_profile": platform_object.get("scannerStgs_name", scene.scannerStgs_name),
+            "scanner_advanced_enabled": bool(
+                platform_object.get(
+                    "scannerStgs_advanced_enabled",
+                    scene.scannerStgs_advanced_enabled,
+                )
+            ),
+        })
+
+    primary_platform = platforms[0] if platforms else {}
+    primary_platform_type = primary_platform.get("type", scene.helios_platform_type)
+    primary_platform_mode = primary_platform.get("mode", scene.platform_mode)
+    primary_scanner_profile = primary_platform.get("scanner_profile", scene.scannerStgs_name)
+    primary_scanner_advanced_enabled = primary_platform.get(
+        "scanner_advanced_enabled",
+        bool(scene.scannerStgs_advanced_enabled),
+    )
+
+    platform_metadata = {
+        "type": primary_platform_type,
+        "mode": primary_platform_mode,
+    }
+    if primary_platform_mode != "TLS":
+        platform_metadata["speed"] = float(scene.platform_speed)
+
+    return {
+        "version": 1,
+        "helios_root": bpy.path.abspath(scene.helios_root),
+        "platform": platform_metadata,
+        "scanner": {
+            "profile": primary_scanner_profile,
+            "advanced_enabled": bool(primary_scanner_advanced_enabled),
+            "trajectory_time_interval": float(scene.scannerStgs_trajectory_time_interval),
+            "fov_preview_enabled": bool(scene.scannerFov_preview_enabled),
+        },
+        "output": {
+            "format": scene.format_dropdown,
+            "verbosity": scene.verbosity_dropdown,
+            "live": bool(scene.helios_live_checkbox),
+        },
+        "platforms": platforms,
+    }
+
+
+def write_commented_helios_metadata(script_file, metadata):
+    """Append a commented JSON metadata block to a HELIOS script."""
+    script_file.write("\n")
+    script_file.write(f"{HELIOS_SCRIPT_METADATA_BEGIN}\n")
+    for line in json.dumps(metadata, indent=4, sort_keys=True).splitlines():
+        script_file.write(f"# {line}\n")
+    script_file.write(f"{HELIOS_SCRIPT_METADATA_END}\n")
+
+
+def parse_helios_script(script_path):
+    """Extract scene and survey settings from an auto-generated HELIOS script."""
+    with open(script_path, "r", encoding="utf-8") as script_file:
+        script_text = script_file.read()
+        tree = ast.parse(script_text, filename=script_path)
+
+    metadata = parse_commented_helios_metadata(script_text)
+
+    data = {
+        "metadata": metadata,
+        "helios_root": None,
+        "scene_part_paths": [],
+        "scanner_name": None,
+        "scanner_advanced_enabled": None,
+        "scanner_trajectory_time_interval": None,
+        "scanner_fov_preview_enabled": None,
+        "platform_name": None,
+        "platform_mode": None,
+        "scanner_settings": {},
+        "trajectory_path": None,
+        "waypoints": [],
+        "platform_speed": None,
+        "static_leg": {},
+        "verbosity": None,
+        "format": None,
+        "live": False,
+    }
+
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        if not any(isinstance(target, ast.Name) and target.id == "waypoints" for target in node.targets):
+            continue
+
+        waypoints = ast_waypoint_list(node.value)
+        if waypoints:
+            data["waypoints"] = waypoints
+
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+
+        call_name = ast_call_name(node.func)
+        if call_name.endswith("scanner_from_name") and node.args:
+            data["scanner_name"] = ast_string_value(node.args[0])
+        elif call_name.endswith("platform_from_name") and node.args:
+            data["platform_name"] = ast_string_value(node.args[0])
+        elif call_name.endswith("ScenePart.from_obj") and node.args:
+            path = ast_string_value(node.args[0])
+            if path:
+                data["scene_part_paths"].append(path)
+        elif call_name.endswith("ScannerSettings"):
+            for keyword in node.keywords:
+                if keyword.arg:
+                    value = ast_numeric_value(keyword.value)
+                    if value is not None:
+                        data["scanner_settings"][keyword.arg] = value
+        elif call_name.endswith("load_traj_csv"):
+            for keyword in node.keywords:
+                if keyword.arg == "csv":
+                    data["trajectory_path"] = ast_string_value(keyword.value)
+        elif call_name.endswith("DynamicPlatformSettings"):
+            for keyword in node.keywords:
+                if keyword.arg == "speed_m_s":
+                    value = ast_numeric_value(keyword.value)
+                    if value is not None:
+                        data["platform_speed"] = value
+        elif call_name.endswith("add_leg"):
+            for keyword in node.keywords:
+                if keyword.arg in {"x", "y", "z", "max_duration"}:
+                    value = ast_numeric_value(keyword.value)
+                    if value is not None:
+                        data["static_leg"][keyword.arg] = value
+        elif call_name.endswith("run"):
+            for keyword in node.keywords:
+                if keyword.arg == "verbosity":
+                    data["verbosity"] = ast_attribute_leaf(keyword.value) or ast_string_value(keyword.value)
+                elif keyword.arg == "format":
+                    data["format"] = ast_attribute_leaf(keyword.value) or ast_string_value(keyword.value)
+                elif keyword.arg == "live":
+                    live = ast_bool_value(keyword.value)
+                    if live is not None:
+                        data["live"] = live
+
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Subscript):
+            continue
+        if ast_call_name(node.value) != "PLATFORM_REGISTRY":
+            continue
+        platform_name = ast_string_value(node.slice)
+        if platform_name:
+            data["platform_name"] = platform_name
+
+    apply_script_metadata(data, metadata)
+    return data
+
+
+def infer_helios_root(script_path, scene_part_paths):
+    """Infer the HELIOS root folder from a script or exported scene paths."""
+    script_dir = os.path.dirname(os.path.abspath(script_path))
+    if os.path.basename(script_dir) == "heliosForBlender":
+        return os.path.dirname(script_dir)
+
+    for scene_path in scene_part_paths:
+        normalized_path = os.path.abspath(scene_path)
+        marker = os.path.join("data", "sceneparts")
+        if marker in normalized_path:
+            return normalized_path.split(marker)[0].rstrip(os.sep)
+
+    return ""
+
+
+def platform_mode_from_name(platform_name):
+    """Return the add-on platform mode for a HELIOS platform key."""
+    platform_name = (platform_name or "").lower()
+    if platform_name == "tripod":
+        return "TLS"
+    if "copter" in platform_name:
+        return "ULS"
+    if platform_name == "sr22":
+        return "ALS"
+    return "MLS"
+
+
+def safe_set_enum_property(owner, property_name, value):
+    """Set an enum property, ignoring unavailable values."""
+    if not value:
+        return False
+    try:
+        setattr(owner, property_name, value)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def apply_script_scanner_settings_to_scene(scene, script_data):
+    """Apply parsed scanner and survey settings to the Blender scene."""
+    scanner_name = script_data.get("scanner_name")
+    if safe_set_enum_property(scene, "scannerStgs_name", scanner_name):
+        scanner_info = helios_utils.get_scanner_profile_info(scene.helios_root, scanner_name)
+        if scanner_info is not None:
+            scene.scanner_info_type = scanner_info["name"]
+            scene.scanner_info_family = scanner_info["family"]
+            scene.scanner_info_optics_type = scanner_info["optics"]
+
+    setting_map = {
+        "pulse_frequency": ("scannerStgs_pulse_freq", int),
+        "scan_angle": ("scannerStgs_scan_angle", float),
+        "scan_frequency": ("scannerStgs_scan_freq", float),
+        "head_rotation": ("scannerStgs_head_rotation", float),
+        "vertical_resolution": ("scannerStgs_vertical_res", float),
+        "horizontal_resolution": ("scannerStgs_horizontal_res", float),
+        "rotation_start_angle": ("scannerStgs_rotation_start_angle", float),
+        "rotation_stop_angle": ("scannerStgs_rotation_stop_angle", float),
+        "beam_divergence_angle": ("scannerStgs_beam_divergence_angle", float),
+        "min_vertical_angle": ("scannerStgs_min_vertical_angle", float),
+        "max_vertical_angle": ("scannerStgs_max_vertical_angle", float),
+    }
+    scanner_settings = script_data.get("scanner_settings", {})
+    for script_key, (scene_key, caster) in setting_map.items():
+        if script_key in scanner_settings:
+            setattr(scene, scene_key, caster(scanner_settings[script_key]))
+
+    advanced_keys = {
+        "pulse_frequency",
+        "scan_angle",
+        "scan_frequency",
+        "head_rotation",
+        "vertical_resolution",
+        "horizontal_resolution",
+        "beam_divergence_angle",
+    }
+    scene.scannerStgs_advanced_enabled = any(
+        key in scanner_settings
+        for key in advanced_keys
+    )
+    if script_data.get("scanner_advanced_enabled") is not None:
+        scene.scannerStgs_advanced_enabled = bool(script_data["scanner_advanced_enabled"])
+    if script_data.get("scanner_trajectory_time_interval") is not None:
+        scene.scannerStgs_trajectory_time_interval = float(script_data["scanner_trajectory_time_interval"])
+
+    static_leg = script_data.get("static_leg", {})
+    if "max_duration" in static_leg:
+        scene.scannerStgs_max_duration = float(static_leg["max_duration"])
 
 
 class ImportHeliosRootFolder(bpy.types.Operator, ImportHelper):
@@ -224,6 +646,338 @@ class ImportSceneOperator(bpy.types.Operator, ImportHelper):
         finally:
             if window is not None:
                 window.cursor_modal_restore()
+
+
+class ImportFromScript(bpy.types.Operator, ImportHelper):
+    """Import scene objects and survey settings from a HELIOS Python script."""
+
+    bl_idname = "import_scene.heliosscript"
+    bl_label = "Import from script"
+
+    filename_ext = ".py"
+    filter_glob: StringProperty(default="*.py", options={'HIDDEN'})
+
+    def import_scene_part_objects(self, context, scene_part_paths):
+        imported_count = 0
+        warnings = []
+
+        for scene_part_path in scene_part_paths:
+            object_name = os.path.splitext(os.path.basename(scene_part_path))[0].lower()
+            if object_name.startswith("platform_"):
+                continue
+
+            if not os.path.exists(scene_part_path):
+                warnings.append(f"Scene part not found: {scene_part_path}")
+                continue
+
+            bpy.ops.object.select_all(action='DESELECT')
+            try:
+                bpy.ops.wm.obj_import(
+                    filepath=scene_part_path,
+                    up_axis='Z',
+                    forward_axis='Y',
+                )
+                imported_count += len(context.selected_objects)
+            except Exception as exc:
+                warnings.append(f"Could not import {scene_part_path}: {exc}")
+
+        return imported_count, warnings
+
+    def create_platform_placeholder(self, context, name, mode, location):
+        bpy.ops.object.select_all(action='DESELECT')
+        radius = 1.0 if mode == "TLS" else 2.4
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=radius, location=location)
+        platform_obj = context.active_object
+        platform_obj.name = name
+        platform_obj.rotation_mode = 'XYZ'
+        return platform_obj
+
+    def import_tripod_platform(self, context, scene, location, warnings):
+        """Import the HELIOS tripod OBJ for TLS surveys."""
+        tripod_path = os.path.join(
+            bpy.path.abspath(scene.helios_root),
+            "platforms_obj",
+            "platform_tripod.obj",
+        )
+        if not os.path.exists(tripod_path):
+            warnings.append(f"Tripod OBJ not found: {tripod_path}")
+            return self.create_platform_placeholder(
+                context,
+                "Platform_Tripod",
+                "TLS",
+                location,
+            )
+
+        bpy.ops.object.select_all(action='DESELECT')
+        bpy.ops.wm.obj_import(
+            filepath=tripod_path,
+            up_axis='Z',
+            forward_axis='Y',
+        )
+        imported_objects = list(context.selected_objects)
+        if not imported_objects:
+            warnings.append(f"Tripod OBJ imported no objects: {tripod_path}")
+            return self.create_platform_placeholder(
+                context,
+                "Platform_Tripod",
+                "TLS",
+                location,
+            )
+
+        platform_obj = context.active_object or imported_objects[0]
+        platform_obj.name = "Platform_Tripod"
+        platform_obj.rotation_mode = 'XYZ'
+        platform_obj.location = location
+        for obj in imported_objects:
+            if obj != platform_obj:
+                obj.location = location
+        return platform_obj
+
+    def set_animation_interpolation_linear(self, obj):
+        try:
+            action = getattr(getattr(obj, "animation_data", None), "action", None)
+            fcurves = getattr(action, "fcurves", []) if action is not None else []
+            for fcurve in fcurves:
+                for keyframe in fcurve.keyframe_points:
+                    keyframe.interpolation = 'LINEAR'
+        except Exception:
+            pass
+
+    def import_trajectory_animation(self, scene, platform_obj, trajectory_path):
+        if not trajectory_path or not os.path.exists(trajectory_path):
+            return 0
+
+        scene.waypoints.clear()
+        fps_base = scene.render.fps_base or 1.0
+        fps = scene.render.fps / fps_base
+        if fps <= 0:
+            fps = 24.0
+
+        current_frame = 1
+        last_frame = current_frame
+        imported_rows = 0
+        with open(trajectory_path, "r", newline="") as trajectory_file:
+            reader = csv.reader(trajectory_file)
+            for row in reader:
+                if not row or row[0].strip().startswith("#"):
+                    continue
+                try:
+                    t = float(row[0])
+                    roll, pitch, yaw = map(math.radians, map(float, row[1:4]))
+                    x, y, z = map(float, row[4:7])
+                except (TypeError, ValueError):
+                    continue
+
+                item = scene.waypoints.add()
+                item.co = [x, y, z]
+
+                target_frame = current_frame + (t * fps)
+                platform_obj.location = (x, y, z)
+                platform_obj.rotation_euler = (roll, pitch, yaw)
+                platform_obj.keyframe_insert(data_path="location", frame=int(target_frame))
+                platform_obj.keyframe_insert(data_path="rotation_euler", frame=int(target_frame))
+                last_frame = max(last_frame, int(target_frame))
+                imported_rows += 1
+
+        self.set_animation_interpolation_linear(platform_obj)
+        scene.frame_end = max(scene.frame_end, last_frame)
+        return imported_rows
+
+    def import_waypoint_animation(self, scene, platform_obj, waypoints, speed):
+        if not waypoints:
+            return 0
+
+        scene.waypoints.clear()
+        for waypoint in waypoints:
+            item = scene.waypoints.add()
+            item.co = waypoint
+
+        fps_base = scene.render.fps_base or 1.0
+        fps = scene.render.fps / fps_base
+        if fps <= 0:
+            fps = 24.0
+
+        speed = speed or scene.platform_speed or 3.0
+        if speed <= 0:
+            speed = 3.0
+        scene.platform_speed = speed
+
+        platform_obj.location = waypoints[0]
+        current_frame = 1.0
+
+        if len(waypoints) == 1:
+            platform_obj.rotation_euler = (0.0, 0.0, 0.0)
+            platform_obj.keyframe_insert(data_path="location", frame=int(current_frame))
+            platform_obj.keyframe_insert(data_path="rotation_euler", frame=int(current_frame))
+            scene.frame_end = max(scene.frame_end, int(current_frame))
+            return 1
+
+        first_dx = waypoints[1][0] - waypoints[0][0]
+        first_dy = waypoints[1][1] - waypoints[0][1]
+        first_dz = waypoints[1][2] - waypoints[0][2]
+        first_dist = math.sqrt(first_dx**2 + first_dy**2 + first_dz**2)
+        if first_dist > 0:
+            yaw = math.atan2(first_dy, first_dx) - math.pi / 2
+            pitch = -math.asin(first_dz / first_dist)
+            platform_obj.rotation_euler = (0.0, pitch, yaw)
+
+        platform_obj.keyframe_insert(data_path="location", frame=int(current_frame))
+        platform_obj.keyframe_insert(data_path="rotation_euler", frame=int(current_frame))
+        last_frame = int(current_frame)
+
+        for start, stop in zip(waypoints, waypoints[1:]):
+            dx = stop[0] - start[0]
+            dy = stop[1] - start[1]
+            dz = stop[2] - start[2]
+            dist = math.sqrt(dx**2 + dy**2 + dz**2)
+            if dist == 0:
+                continue
+
+            segment_frames = max((dist / speed) * fps, 1.0)
+            current_frame += segment_frames
+            target_frame = int(round(current_frame))
+
+            yaw = math.atan2(dy, dx) - math.pi / 2
+            pitch = -math.asin(dz / dist)
+            platform_obj.location = stop
+            platform_obj.rotation_euler = (0.0, pitch, yaw)
+            platform_obj.keyframe_insert(data_path="location", frame=target_frame)
+            platform_obj.keyframe_insert(data_path="rotation_euler", frame=target_frame)
+            last_frame = max(last_frame, target_frame)
+
+        self.set_animation_interpolation_linear(platform_obj)
+        scene.frame_end = max(scene.frame_end, last_frame)
+        return len(waypoints)
+
+    def import_output_config(self, scene, script_data):
+        """Apply OutputFormat, LogVerbosity, and live mode from survey.run()."""
+        if script_data.get("format"):
+            safe_set_enum_property(scene, "format_dropdown", script_data["format"])
+        if script_data.get("verbosity"):
+            safe_set_enum_property(scene, "verbosity_dropdown", script_data["verbosity"])
+        scene.helios_live_checkbox = bool(script_data.get("live", False))
+
+    def import_fov_config(self, context, scene, script_data):
+        """Apply saved FOV-preview visibility after the platform exists."""
+        fov_preview_enabled = script_data.get("scanner_fov_preview_enabled")
+        if fov_preview_enabled is None:
+            return
+
+        scene.scannerFov_preview_enabled = bool(fov_preview_enabled)
+        if scene.scannerFov_preview_enabled:
+            helios_utils.refresh_scanner_fov_previews(context)
+        else:
+            helios_utils.clear_scanner_fov_previews()
+
+    def execute(self, context):
+        scene = context.scene
+        window = context.window
+
+        try:
+            if window is not None:
+                window.cursor_modal_set('WAIT')
+
+            script_data = parse_helios_script(self.filepath)
+            metadata_root = script_data.get("helios_root")
+            helios_root = metadata_root or infer_helios_root(
+                self.filepath,
+                script_data["scene_part_paths"],
+            )
+            if helios_root:
+                scene.helios_root = helios_root
+                helios_utils.set_persisted_helios_root(context, helios_root)
+
+            scene.script_path = self.filepath
+            platform_name = script_data.get("platform_name")
+            platform_mode = script_data.get("platform_mode") or platform_mode_from_name(platform_name)
+            scene.platform_mode = platform_mode
+            if platform_mode != "TLS" and script_data.get("platform_speed") is not None:
+                scene.platform_speed = float(script_data["platform_speed"])
+            safe_set_enum_property(scene, "helios_platform_type", platform_name)
+            apply_script_scanner_settings_to_scene(scene, script_data)
+            self.import_output_config(scene, script_data)
+
+            imported_count, warnings = self.import_scene_part_objects(
+                context,
+                script_data["scene_part_paths"],
+            )
+
+            static_leg = script_data.get("static_leg", {})
+            if platform_mode == "TLS":
+                location = (
+                    static_leg.get("x", 0.0),
+                    static_leg.get("y", 0.0),
+                    static_leg.get("z", 0.0),
+                )
+                scene.tripod_x, scene.tripod_y, scene.tripod_z = location
+                platform_obj = self.import_tripod_platform(
+                    context,
+                    scene,
+                    location,
+                    warnings,
+                )
+                trajectory_rows = 0
+            else:
+                scene.waypoints.clear()
+                platform_obj = self.create_platform_placeholder(
+                    context,
+                    "Platform_Object",
+                    platform_mode,
+                    (0.0, 0.0, 0.0),
+                )
+                trajectory_path = script_data.get("trajectory_path")
+                if trajectory_path and os.path.exists(trajectory_path):
+                    trajectory_rows = self.import_trajectory_animation(
+                        scene,
+                        platform_obj,
+                        trajectory_path,
+                    )
+                    platform_obj["trj_file_file"] = trajectory_path
+                else:
+                    if trajectory_path:
+                        warnings.append(f"Trajectory file not found: {trajectory_path}")
+                    trajectory_rows = 0
+
+                waypoint_count = 0
+                if trajectory_rows == 0:
+                    waypoint_count = self.import_waypoint_animation(
+                        scene,
+                        platform_obj,
+                        script_data.get("waypoints", []),
+                        script_data.get("platform_speed"),
+                    )
+
+            platform_obj["platform_mode"] = scene.platform_mode
+            platform_obj["helios_platform_type"] = scene.helios_platform_type
+            bpy.ops.object.select_all(action='DESELECT')
+            platform_obj.select_set(True)
+            context.view_layer.objects.active = platform_obj
+            ScannerSettingsToPlatformOperator.execute(self, context)
+            self.import_fov_config(context, scene, script_data)
+
+            if warnings:
+                print("\n".join(f"HELIOS script import warning: {warning}" for warning in warnings))
+
+            message = (
+                f"Imported {imported_count} scene object(s) and "
+                f"{platform_mode} survey settings from {os.path.basename(self.filepath)}"
+            )
+            if trajectory_rows:
+                message += f" ({trajectory_rows} trajectory rows)"
+            elif platform_mode != "TLS" and waypoint_count:
+                message += f" ({waypoint_count} waypoints)"
+            if warnings:
+                self.report({'WARNING'}, f"{message}. {len(warnings)} warning(s); see console.")
+            else:
+                self.report({'INFO'}, message)
+
+            return {'FINISHED'}
+        except Exception as exc:
+            self.report({'ERROR'}, str(exc))
+            return {'CANCELLED'}
+        finally:
+            if window is not None:
+                window.cursor_modal_restore()
             
 class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
     """
@@ -272,6 +1026,7 @@ class ImportPlatformOperator(bpy.types.Operator, ImportHelper):
         match platform_type:
             case 'tripod':
                 platform_path = os.path.join(platforms_folder, "platform_tripod.obj")
+                bpy.ops.wm.obj_import(filepath=platform_path, up_axis=up_axis, forward_axis=forward_axis)
                 scene.platform_mode = "TLS"
             case _ if any(x in platform_type for x in ['car', 'vehicle', 'tractor', 'simple']):
                 bpy.ops.mesh.primitive_uv_sphere_add(radius=2.4, location=(0, 0, 0))
@@ -865,8 +1620,13 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
 
                 script_file.write("survey.run(\n")
                 script_file.write("    verbosity=LogVerbosity.{},\n".format(scene.verbosity_dropdown))
-                script_file.write("    format=OutputFormat.{}\n".format(scene.format_dropdown))
+                script_file.write("    format=OutputFormat.{},\n".format(scene.format_dropdown))
+                script_file.write("    live={}\n".format(scene.helios_live_checkbox))
                 script_file.write(")\n\n")
+                write_commented_helios_metadata(
+                    script_file,
+                    build_helios_script_metadata(scene, platform_objects),
+                )
 
             if trajectory_sample_counts:
                 sample_summary = ", ".join(

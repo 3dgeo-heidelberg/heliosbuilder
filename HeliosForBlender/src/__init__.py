@@ -133,6 +133,7 @@ def addon_classes():
         HELIOSAddonPreferences,
         ImportHeliosRootFolder,
         ImportSceneOperator,
+        ImportFromScript,
         ImportPlatformOperator,
         ScannerSettingsToPlatformOperator,
         SetRotationAnglesFromSelectionOperator,
@@ -227,6 +228,7 @@ def register():
         ],
         default='LAZ'
     )
+    scene.helios_live_checkbox = BoolProperty(name="Helios++ Live", default=False, description="Enable Helios++ live preview when running the survey script.")
 
     scene.waypoints = CollectionProperty(type=WaypointItem)
     scene.platform_mode = StringProperty(name="Platform Mode", default="TLS", description="Type of platform: TLS (tripod), MLS (mobile laser scanning), ULS (unmanned laser scanning), ALS (airborne laser scanning)")
@@ -336,6 +338,7 @@ def unregister():
     del scene.helios_platform_type
     del scene.verbosity_dropdown
     del scene.format_dropdown
+    del scene.helios_live_checkbox
 
     del scene.waypoints
     del scene.platform_mode

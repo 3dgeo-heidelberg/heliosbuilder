@@ -22,14 +22,15 @@ class HELIOSPanel(bpy.types.Panel):
 
     def draw(self, context):
         layout = self.layout
+        layout.scale_x = 1
         scene = context.scene
 
         layout.label(text="HELIOS++ root folder")
         layout.prop(scene, "helios_root", text="")
-        layout.operator(ImportHeliosRootFolder.bl_idname, text="Select folder", icon='FILE_FOLDER')
+        # layout.operator(ImportHeliosRootFolder.bl_idname, text="Select folder", icon='FILE_FOLDER')
 
 class HELIOS_Scene_SubPanel(bpy.types.Panel):
-    bl_label = "Scene Import (optional)"  # This text appears next to the arrow
+    bl_label = "Import scene and survey (optional)"  # This text appears next to the arrow
     bl_idname = "VIEW3D_PT_HELIOS_Scene"
     bl_parent_id = "VIEW3D_PT_HELIOS"    # This creates the arrow link
     bl_space_type = 'VIEW_3D'
@@ -38,7 +39,15 @@ class HELIOS_Scene_SubPanel(bpy.types.Panel):
 
     def draw(self, context):
         layout = self.layout
-        layout.operator(ImportSceneOperator.bl_idname, text="Import scene from XML", icon='FILE_FOLDER')
+        col = layout.column()
+        # col.scale_y = 1.5
+        row = col.row(align=True)
+        row.separator(factor=1.0)
+        row.operator(ImportFromScript.bl_idname, text="Import from script", icon='FILE_SCRIPT')
+        row.separator(factor=1.0)
+        row.operator(ImportSceneOperator.bl_idname, text="Import scene only", icon='FILE_FOLDER')
+        row.separator(factor=1.0)
+
 
 class HELIOS_Scanner_SubPanel(bpy.types.Panel):
     bl_label = "Scanner"  # This text appears next to the arrow
@@ -245,6 +254,10 @@ class HELIOS_Survey_SubPanel(bpy.types.Panel):
         split.label(text="Log Verbosity:")
         split.prop(scene, "verbosity_dropdown", text="")
 
+        split = layout.split(factor=0.35)
+        split.label(text="Helios++ live:")
+        split.prop(scene, "helios_live_checkbox", text="")
+
 class HELIOS_Scanner_Advanced_SubPanel(bpy.types.Panel):
     bl_label = "Advanced Scanner Settings"
     bl_idname = "VIEW3D_PT_HELIOS_Scanner_Advanced"
@@ -261,6 +274,7 @@ class HELIOS_Scanner_Advanced_SubPanel(bpy.types.Panel):
             layout.label(text="")
             return
 
+        # disabled by default and only enable if the user clicks the checkbox
         layout.prop(scene, "scannerStgs_advanced_enabled", text="Use advanced scanner settings")
 
         col = layout.column(align=True)
@@ -315,17 +329,10 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
     bl_parent_id = "VIEW3D_PT_HELIOS"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    # HIDE_HEADER is key: it removes the arrow/label and makes it 
-    # look like it's just sitting at the bottom of the main panel.
-    bl_options = {'HIDE_HEADER'} 
+    bl_options = {'HIDE_HEADER'}
 
     def draw(self, context):
         layout = self.layout
-        scene = context.scene
-        current_scannerStgs_name = scene.scannerStgs_name
-            
-        if scene.helios_root == "" or scene.helios_platform_type is None or current_scannerStgs_name == "":
-            return
         
         # center the label
         layout.label(text="HELIOS++ Script")
@@ -334,5 +341,4 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
         row = col.row(align=True)
         row.separator(factor=1.0)
         row.operator(CreateHeliosScriptOperator.bl_idname, text="Create", icon='FILE_SCRIPT')
-        row.separator(factor=1.0)
         row.separator(factor=1.0)
