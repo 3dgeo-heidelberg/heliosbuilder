@@ -89,7 +89,7 @@ def update_scanner_settings(self, context):
     if platform_sync_suppressed():
         return
 
-    if get_fixed_cone_half_angle(scene) is not None:
+    if get_conic_fov_half_angle(scene) is not None:
         if scene.scannerStgs_rotation_stop_angle != scene.scannerStgs_rotation_start_angle:
             scene.scannerStgs_rotation_stop_angle = scene.scannerStgs_rotation_start_angle
         if scene.scannerStgs_max_vertical_angle != scene.scannerStgs_min_vertical_angle:
@@ -540,7 +540,7 @@ def register():
     scene.scannerStgs_rotation_stop_angle = FloatProperty(name="Rotation Stop Angle", default=360, update=update_scanner_settings, description="Angles to start and stop scanner head rotation to define the horizontal FOV. The angle is counted *counter-clockwise from the positive y-Axis (= 0°). In contrast to a geodetic interpretation, we consider the y-Axis to be pointing North when working with georeferenced scene data, i.e., GeoTiff Inputs. Angles are assumed mathematically positive, i.e. going counter-clockwise, which is contrary to an azimuth value.")
     scene.scannerStgs_max_duration = FloatProperty(name="Duration of a scan", default=2, min=0, update=update_scanner_settings, description="The duration of a scan at this position in seconds. This is only relevant for static surveys using a scanner with Risley prisms.")
     scene.scannerStgs_pulse_freq = IntProperty(name="Pulse Frequency", default=300000, update=update_scanner_settings, description="Pulse repetition frequency: number of laser pulses per second")
-    scene.scannerStgs_scan_angle = FloatProperty(name="Half Scan Angle", default=90, update=update_scanner_settings, description="(Vertical) half scan angle in degrees. A Scan Angle of 30 corresponds to ± 30° (60° swath)")
+    scene.scannerStgs_scan_angle = FloatProperty(name="Half Scan Angle", default=0, update=update_scanner_settings, description="(Vertical) half scan angle in degrees. A Scan Angle of 30 corresponds to ± 30° (60° swath)")
     scene.scannerStgs_min_vertical_angle = FloatProperty(name="Min Vertical Angle", default=-40, min=-90, max=90, update=update_scanner_settings, description="Independent minimum and maximum vertical scan angle. Can be positive or negative. Scan Angle=30 would correspond to 'Min Vertical Angle'=-30 and 'Max Vertical Angle' = 30")
     scene.scannerStgs_max_vertical_angle = FloatProperty(name="Max Vertical Angle", default=60, min=-90, max=90, update=update_scanner_settings, description="Independent minimum and maximum vertical scan angle. Can be positive or negative. Scan Angle=30 would correspond to 'Min Vertical Angle'=-30 and 'Max Vertical Angle' = 30")
     scene.scannerStgs_scan_freq = FloatProperty(name="Scan Frequency", default=200.0, update=update_scanner_settings, description="Number of scan lines per second")

@@ -8,7 +8,7 @@ import numpy as np
 import re
 import shutil
 import subprocess
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 
 ADDON_MODULE_NAME = (__package__ or __name__).split(".")[0]
@@ -557,6 +557,42 @@ def parse_xml_float(value, default=0.0):
         return default
 
 
+def xml_rotation_axis_vector(axis):
+    axis = (axis or "").strip().lower()
+    if axis == "x":
+        return Vector((1.0, 0.0, 0.0))
+    if axis == "y":
+        return Vector((0.0, 1.0, 0.0))
+    if axis == "z":
+        return Vector((0.0, 0.0, 1.0))
+    return None
+
+
+def xml_rotation_matrix(rotation_group):
+    """Compose HELIOS XML <rot> children into a mathutils rotation matrix."""
+    matrix = Matrix.Identity(3)
+    if rotation_group is None:
+        return matrix
+
+    global_rotation = rotation_group.get("rotations") != "local"
+    for rotation in rotation_group.findall("rot"):
+        axis = xml_rotation_axis_vector(rotation.get("axis"))
+        if axis is None:
+            continue
+
+        angle_rad = math.radians(parse_xml_float(rotation.get("angle_deg")))
+        if angle_rad == 0.0:
+            continue
+
+        rotation_matrix = Matrix.Rotation(angle_rad, 3, axis)
+        if global_rotation:
+            matrix = rotation_matrix @ matrix
+        else:
+            matrix = matrix @ rotation_matrix
+
+    return matrix
+
+
 def get_platform_scanner_mount_offset(scene, platform_obj):
     """Return the scannerMount translation from the platform XML."""
     platform_key = platform_obj.get("helios_platform_type")
@@ -576,6 +612,33 @@ def get_platform_scanner_mount_offset(scene, platform_obj):
         parse_xml_float(scanner_mount.get("y")),
         parse_xml_float(scanner_mount.get("z")),
     ))
+
+
+def get_platform_scanner_mount_rotation(scene, platform_obj):
+    """Return the scannerMount attitude from the platform XML."""
+    platform_key = platform_obj.get("helios_platform_type")
+    if not platform_key and scene is not None:
+        platform_key = getattr(scene, "helios_platform_type", "")
+    if not platform_key and platform_obj.name.lower().startswith("platform_tripod"):
+        platform_key = "tripod"
+
+    root_path = getattr(scene, "helios_root", "") if scene is not None else ""
+    platform = get_platform_definition(root_path, platform_key)
+    scanner_mount = platform.find("scannerMount") if platform is not None else None
+    return xml_rotation_matrix(scanner_mount)
+
+
+def get_scanner_beam_origin_rotation(scene, scanner_key=None):
+    """Return the root scanner beamOrigin attitude from the scanner XML."""
+    if scene is None:
+        return Matrix.Identity(3)
+
+    scanner = get_scanner_definition(
+        scene.helios_root,
+        scanner_key or scene.scannerStgs_name,
+    )
+    beam_origin = scanner.find("beamOrigin") if scanner is not None else None
+    return xml_rotation_matrix(beam_origin)
 
 
 def parse_scanner_number_list(value):
@@ -613,14 +676,20 @@ def get_scanner_profile_info(root_path, scanner_key):
     }
 
 
+def get_scanner_optics_type(scene, scanner_key=None):
+    """Return the selected scanner optics type from XML."""
+    scanner = get_scanner_definition(scene.helios_root, scanner_key or scene.scannerStgs_name)
+    optics = scanner.get("optics") if scanner is not None else None
+    return (optics or "").strip().lower()
+
+
 def get_fixed_cone_half_angle(scene, scanner_key=None):
     """Return the scanner XML half-angle for fixed cone-like deflectors."""
     scanner = get_scanner_definition(scene.helios_root, scanner_key or scene.scannerStgs_name)
-    optics = scanner.get("optics") if scanner is not None else None
+    optics = get_scanner_optics_type(scene, scanner_key)
     if not optics:
         return None
 
-    optics = optics.lower()
     if "conic" in optics:
         for key in ("scanAngleMax_deg", "maxScanAngle_deg"):
             if scanner.get(key):
@@ -634,6 +703,68 @@ def get_fixed_cone_half_angle(scene, scanner_key=None):
         ]
         if angles:
             return max(angles)
+
+    return None
+
+
+def platform_mode_for_fov_preview(scene, platform_obj=None):
+    platform_mode = platform_obj.get("platform_mode") if platform_obj is not None else ""
+    if platform_mode:
+        return str(platform_mode).upper()
+
+    platform_key = platform_obj.get("helios_platform_type") if platform_obj is not None else ""
+    platform_key = (platform_key or getattr(scene, "helios_platform_type", "") or "").lower()
+    if platform_key == "tripod":
+        return "TLS"
+    if "copter" in platform_key:
+        return "ULS"
+    if platform_key == "sr22":
+        return "ALS"
+    if platform_key:
+        return "MLS"
+
+    return str(getattr(scene, "platform_mode", "") or "").upper()
+
+
+def platform_uses_conic_fov_preview(scene, platform_obj=None):
+    return platform_mode_for_fov_preview(scene, platform_obj) in {"ALS", "ULS"}
+
+
+def get_scanner_xml_scan_half_angle(scene, scanner_key=None):
+    scanner = get_scanner_definition(scene.helios_root, scanner_key or scene.scannerStgs_name)
+    if scanner is None:
+        return None
+
+    for key in ("scanAngleEffectiveMax_deg", "scanAngleMax_deg", "maxScanAngle_deg"):
+        if scanner.get(key):
+            return parse_xml_float(scanner.get(key))
+
+    return None
+
+
+def get_scene_cone_half_angle(scene, scanner_key=None):
+    scan_angle = abs(float(getattr(scene, "scannerStgs_scan_angle", 0.0) or 0.0))
+    if scan_angle > 0.0:
+        return scan_angle
+
+    vertical_angles = [
+        abs(float(getattr(scene, "scannerStgs_min_vertical_angle", 0.0) or 0.0)),
+        abs(float(getattr(scene, "scannerStgs_max_vertical_angle", 0.0) or 0.0)),
+    ]
+    vertical_angle = max(vertical_angles)
+    if vertical_angle > 0.0:
+        return vertical_angle
+
+    return get_scanner_xml_scan_half_angle(scene, scanner_key)
+
+
+def get_conic_fov_half_angle(scene, platform_obj=None, scanner_key=None):
+    fixed_cone_half_angle = get_fixed_cone_half_angle(scene, scanner_key)
+    if fixed_cone_half_angle is not None:
+        return fixed_cone_half_angle
+
+    if platform_uses_conic_fov_preview(scene, platform_obj):
+        return get_scene_cone_half_angle(scene, scanner_key)
 
     return None
 
@@ -789,8 +920,8 @@ def get_scanner_fov_preview_material():
     return material
 
 
-def get_platform_scanner_origin(platform_obj, scene=None):
-    """Return the approximate scanner origin for a platform preview object."""
+def get_platform_scanner_preview_transform(platform_obj, scene=None, scanner_key=None):
+    """Return scanner preview origin and attitude in Blender world coordinates."""
     origin = platform_obj.location.copy()
     scanner_mount_offset = get_platform_scanner_mount_offset(scene, platform_obj)
     if (
@@ -802,38 +933,74 @@ def get_platform_scanner_origin(platform_obj, scene=None):
     ):
         scanner_mount_offset.z = float(platform_obj.get("helios_platform_preview_height", 1.5))
 
-    yaw = platform_obj.rotation_euler.z * 180.0 / math.pi
-    yaw_rad = math.radians(yaw)
-    rotated_mount_offset = Vector((
-        scanner_mount_offset.x * math.cos(yaw_rad) - scanner_mount_offset.y * math.sin(yaw_rad),
-        scanner_mount_offset.x * math.sin(yaw_rad) + scanner_mount_offset.y * math.cos(yaw_rad),
-        scanner_mount_offset.z,
-    ))
-    origin += rotated_mount_offset
+    platform_rotation = platform_obj.rotation_euler.to_matrix()
+    scanner_mount_rotation = get_platform_scanner_mount_rotation(scene, platform_obj)
+    scanner_beam_origin_rotation = get_scanner_beam_origin_rotation(scene, scanner_key)
 
+    origin += platform_rotation @ scanner_mount_offset
+    orientation = platform_rotation @ scanner_mount_rotation
+
+    return origin, orientation, scanner_beam_origin_rotation
+
+
+def get_platform_scanner_origin(platform_obj, scene=None):
+    """Return the approximate scanner origin for a platform preview object."""
+    origin, _orientation, _beam_origin_rotation = get_platform_scanner_preview_transform(
+        platform_obj,
+        scene,
+    )
+    yaw = platform_obj.rotation_euler.z * 180.0 / math.pi
     return origin, yaw
 
 
-def scanner_direction_from_angles(horizontal_deg, vertical_deg, distance):
+def scanner_direction_from_angles(
+    horizontal_deg,
+    vertical_deg,
+    distance,
+    orientation_matrix=None,
+    beam_origin_matrix=None,
+):
     """Convert HELIOS horizontal and vertical angle conventions to a vector."""
     horizontal_rad = math.radians(horizontal_deg)
     vertical_rad = math.radians(max(-90.0, min(90.0, vertical_deg)))
-    horizontal_distance = distance * math.cos(vertical_rad)
 
-    return Vector((
-        -math.sin(horizontal_rad) * horizontal_distance,
-        math.cos(horizontal_rad) * horizontal_distance,
-        math.sin(vertical_rad) * distance,
-    ))
+    head_rotation = Matrix.Rotation(horizontal_rad, 3, Vector((0.0, 0.0, 1.0)))
+    vertical_rotation = Matrix.Rotation(vertical_rad, 3, Vector((1.0, 0.0, 0.0)))
+    if beam_origin_matrix is None:
+        beam_origin_matrix = Matrix.Identity(3)
+    if orientation_matrix is None:
+        orientation_matrix = Matrix.Identity(3)
+
+    direction = (
+        orientation_matrix
+        @ head_rotation
+        @ beam_origin_matrix
+        @ vertical_rotation
+        @ Vector((0.0, distance, 0.0))
+    )
+    return direction
 
 
-def build_fixed_cone_scanner_fov_mesh_data(scene, origin, yaw_deg, half_angle):
+def build_fixed_cone_scanner_fov_mesh_data(
+    scene,
+    origin,
+    orientation_matrix,
+    beam_origin_matrix,
+    half_angle,
+    scanner_key=None,
+):
     """Create a fixed conical FOV preview."""
     distance = max(0.1, scene.scannerFov_preview_range)
     half_angle = min(89.0, max(0.1, half_angle))
-    horizontal = scene.scannerStgs_rotation_start_angle + yaw_deg
+    horizontal = scene.scannerStgs_rotation_start_angle
     vertical = scene.scannerStgs_min_vertical_angle
-    axis = scanner_direction_from_angles(horizontal, vertical, 1.0).normalized()
+    axis = scanner_direction_from_angles(
+        horizontal,
+        vertical,
+        1.0,
+        orientation_matrix,
+        beam_origin_matrix,
+    ).normalized()
     base_center = origin + axis * (distance * math.cos(math.radians(half_angle)))
     radius = distance * math.sin(math.radians(half_angle))
 
@@ -866,15 +1033,24 @@ def build_fixed_cone_scanner_fov_mesh_data(scene, origin, yaw_deg, half_angle):
     return vertices, edges, faces
 
 
-def build_scanner_fov_mesh_data(scene, origin, yaw_deg, scanner_key=None):
+def build_scanner_fov_mesh_data(
+    scene,
+    origin,
+    orientation_matrix,
+    beam_origin_matrix,
+    scanner_key=None,
+    platform_obj=None,
+):
     """Create vertices, edges, and faces for the current scanner FOV preview."""
-    fixed_cone_half_angle = get_fixed_cone_half_angle(scene, scanner_key)
-    if fixed_cone_half_angle is not None:
+    conic_fov_half_angle = get_conic_fov_half_angle(scene, platform_obj, scanner_key)
+    if conic_fov_half_angle is not None:
         return build_fixed_cone_scanner_fov_mesh_data(
             scene,
             origin,
-            yaw_deg,
-            fixed_cone_half_angle,
+            orientation_matrix,
+            beam_origin_matrix,
+            conic_fov_half_angle,
+            scanner_key,
         )
 
     distance = max(0.1, scene.scannerFov_preview_range)
@@ -887,8 +1063,8 @@ def build_scanner_fov_mesh_data(scene, origin, yaw_deg, scanner_key=None):
         "rotation_stop_angle",
         scene.scannerStgs_rotation_stop_angle,
     )
-    start_angle = rotation_start_angle + yaw_deg
-    stop_angle = rotation_stop_angle + yaw_deg
+    start_angle = rotation_start_angle
+    stop_angle = rotation_stop_angle
     span = stop_angle - start_angle
 
     if span <= 0:
@@ -924,6 +1100,8 @@ def build_scanner_fov_mesh_data(scene, origin, yaw_deg, scanner_key=None):
                 angle,
                 vertical_angle,
                 distance,
+                orientation_matrix,
+                beam_origin_matrix,
             )
             vertices.append(tuple(point))
 
@@ -989,13 +1167,19 @@ def refresh_scanner_fov_previews(context):
             pass
 
     for platform_obj in platform_objects:
-        origin, yaw_deg = get_platform_scanner_origin(platform_obj, scene)
         scanner_key = platform_obj.get("scannerStgs_name", scene.scannerStgs_name)
+        origin, orientation_matrix, beam_origin_matrix = get_platform_scanner_preview_transform(
+            platform_obj,
+            scene,
+            scanner_key,
+        )
         vertices, edges, faces = build_scanner_fov_mesh_data(
             scene,
             origin,
-            yaw_deg,
+            orientation_matrix,
+            beam_origin_matrix,
             scanner_key,
+            platform_obj,
         )
         mesh = bpy.data.meshes.new(f"scanner_fov_{platform_obj.name}_preview_mesh")
         mesh.from_pydata(vertices, edges, faces)

@@ -669,7 +669,8 @@ class PlatformImportHelpers:
         if mode == "TLS":
             bpy.ops.mesh.primitive_cone_add(vertices=1, radius1=0.4, radius2=0.0, depth=height, location=location)
         else:
-            bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=radius, depth=height, location=location)
+            print(context.scene.helios_platform_type)
+            bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=radius, depth=height, location=location, scale=(0.75, 1, 1))
         platform_obj = context.active_object
         platform_obj.name = name
         platform_obj.rotation_mode = 'XYZ'
@@ -1135,12 +1136,12 @@ class ImportPlatformOperator(PlatformImportHelpers, bpy.types.Operator, ImportHe
                     # example of .trj file format (time in seconds, position in meters, angles in degrees):
                     # #TIME_COLUMN: 0
                     # #HEADER: "t", "roll", "pitch", "yaw", "x", "y", "z"
-                    # 0.000000,0.000000,0.000000,-90.000000,0.000000,0.000000,0.000000
-                    # 0.041667,0.000000,0.000000,-90.000000,0.000000,0.000000,0.000000
-                    # 0.083333,0.000000,0.000000,-90.000000,0.099010,0.000000,-0.008662
-                    # 0.125000,0.000000,0.000000,-90.000000,0.198020,0.000000,-0.017324
-                    # 0.166667,0.000000,0.000000,-90.000000,0.297030,0.000000,-0.025987
-                    # 0.208333,0.000000,0.000000,-90.000000,0.396040,0.000000,-0.034649
+                    # 0.000000,0.000000,0.000000,0.000000,0.000000,0.000000,0.000000
+                    # 0.041667,0.000000,0.000000,0.000000,0.000000,0.000000,0.000000
+                    # 0.083333,0.000000,0.000000,0.000000,0.099010,0.000000,-0.008662
+                    # 0.125000,0.000000,0.000000,0.000000,0.198020,0.000000,-0.017324
+                    # 0.166667,0.000000,0.000000,0.000000,0.297030,0.000000,-0.025987
+                    # 0.208333,0.000000,0.000000,0.000000,0.396040,0.000000,-0.034649
                     # ...
                     
                     for enum, row in enumerate(reader):
@@ -1159,7 +1160,7 @@ class ImportPlatformOperator(PlatformImportHelpers, bpy.types.Operator, ImportHe
                         obj.keyframe_insert(data_path="location", frame=int(target_frame))
                         obj.keyframe_insert(data_path="rotation_euler", frame=int(target_frame))
                         last_frame = int(target_frame)
-                else:
+                else:   # .txt or .csv file
 
                     for enum, row in enumerate(reader):
                         item = scene.waypoints.add()
@@ -1178,7 +1179,7 @@ class ImportPlatformOperator(PlatformImportHelpers, bpy.types.Operator, ImportHe
                             segment_frames = (dist / speed) * fps
                             
                             # Orientation (calculated once per segment to look forward)
-                            yaw = math.atan2(dy, dx) - math.pi / 2
+                            yaw = math.atan2(dy, dx)# - math.pi / 2
                             pitch = -math.asin(dz / dist)
                             
                             # Loop to create intermediate keyframes
@@ -1296,7 +1297,7 @@ class SetRotationAnglesFromSelectionOperator(bpy.types.Operator):
         dist_2d = np.linalg.norm(coords[:, :2], axis=1)
         v_angles = np.degrees(np.arctan2(coords[:, 2], dist_2d))
 
-        fixed_cone_half_angle = helios_utils.get_fixed_cone_half_angle(scene)
+        fixed_cone_half_angle = helios_utils.get_conic_fov_half_angle(scene, platform_obj)
         if fixed_cone_half_angle is not None:
             target_center = (np.min(coords, axis=0) + np.max(coords, axis=0)) / 2.0
             world_center_h = float(np.degrees(np.arctan2(-target_center[0], target_center[1])) % 360)

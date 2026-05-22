@@ -97,7 +97,7 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
             col.label(text=f"Type: {scanner_info['name']}")
             col.label(text=f"Family: {scanner_info['family']} | Optics: {scanner_info['optics']}")
 
-        has_fixed_cone = get_fixed_cone_half_angle(scene) is not None
+        has_fixed_cone = get_conic_fov_half_angle(scene) is not None
 
         col.separator()
         col.label(text="Horizontal orientation:")
@@ -125,12 +125,13 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
         row_split.label(text="   °")
 
         if has_fixed_cone:
-            col.label(text="Scan duration:")
-            row = col.row(align=True)
-            row_split = row.split(factor=0.9, align=True)
-            left_side = row_split.row(align=True)
-            left_side.prop(scene, "scannerStgs_max_duration", text="Time")
-            row_split.label(text="   s")
+            pass
+            # col.label(text="Scan duration:")
+            # row = col.row(align=True)
+            # row_split = row.split(factor=0.9, align=True)
+            # left_side = row_split.row(align=True)
+            # left_side.prop(scene, "scannerStgs_max_duration", text="Time")
+            # row_split.label(text="   s")
 
 
         # Just a button to execute the tripod positioning without file import
@@ -194,6 +195,7 @@ class HELIOS_Platform_SubPanel(bpy.types.Panel):
         else:# "LINEARPATH" in scene.helios_platform_type:
             col = layout.column(align=True)
             row = col.row(align=True)
+            row.enabled = scene.helios_platform_type not in {"vehicle_linearpath", "copter_linearpath"}
             row_split = row.split(factor=0.9, align=True)
             left_side = row_split.row(align=True)
             left_side.prop(scene, "platform_speed", text="Speed")
