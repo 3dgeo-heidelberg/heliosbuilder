@@ -4,6 +4,15 @@ from .operators import *
 from .utils import *
 
 
+def require_scene_properties(layout, scene, *property_names):
+    missing = [name for name in property_names if not hasattr(scene, name)]
+    if not missing:
+        return True
+    layout.label(text="HELIOS++ registration incomplete", icon='ERROR')
+    layout.label(text="Disable and re-enable the extension")
+    return False
+
+
 def sync_active_platform_for_panel_draw(context):
     addon_module = sys.modules.get(__package__)
     sync = getattr(addon_module, "sync_active_platform_to_scene", None)
@@ -49,6 +58,9 @@ class HELIOSPanel(bpy.types.Panel):
         layout.scale_x = 1
         scene = context.scene
 
+        if not require_scene_properties(layout, scene, "helios_root"):
+            return
+
         layout.label(text="HELIOS++ root folder")
         layout.prop(scene, "helios_root", text="")
         # layout.operator(ImportHeliosRootFolder.bl_idname, text="Select folder", icon='FILE_FOLDER')
@@ -85,8 +97,18 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
         layout = self.layout
         scene = context.scene
 
-        if scene.helios_root == "":
-            layout.label(text="")
+        if not require_scene_properties(
+            layout,
+            scene,
+            "helios_root",
+            "scannerStgs_name",
+            "scannerStgs_rotation_start_angle",
+            "scannerStgs_rotation_stop_angle",
+            "scannerStgs_min_vertical_angle",
+            "scannerStgs_max_vertical_angle",
+            "scannerFov_preview_enabled",
+            "scannerFov_preview_range",
+        ):
             return
 
         col = layout.column(align=True)
@@ -168,9 +190,20 @@ class HELIOS_Platform_SubPanel(bpy.types.Panel):
         sync_active_platform_for_panel_draw(context)
         layout = self.layout
         scene = context.scene
+        if not require_scene_properties(
+            layout,
+            scene,
+            "scannerStgs_name",
+            "helios_platform_type",
+            "platform_speed",
+            "tripod_x",
+            "tripod_y",
+            "tripod_z",
+        ):
+            return
         current_scannerStgs_name = scene.scannerStgs_name
 
-        if scene.helios_root == "" or current_scannerStgs_name == "":
+        if current_scannerStgs_name == "":
             layout.label(text="")
             return
 
@@ -219,6 +252,15 @@ class HELIOS_Material_SubPanel(bpy.types.Panel):
     bl_options = {'DEFAULT_CLOSED'}
 
     def draw_helios_material_properties(self, layout, owner):
+        material_properties = (
+            "helios_material_enabled", "helios_use_classification",
+            "helios_classification", "helios_use_reflectance", "helios_reflectance",
+            "helios_use_spectra", "helios_spectra", "helios_use_is_ground",
+            "helios_is_ground",
+        )
+        if not all(hasattr(owner, name) for name in material_properties):
+            layout.label(text="HELIOS++ registration incomplete", icon='ERROR')
+            return
         layout.prop(owner, "helios_material_enabled", text="Enable HELIOS export values")
 
         col = layout.column(align=True)
@@ -235,6 +277,18 @@ class HELIOS_Material_SubPanel(bpy.types.Panel):
         value = row.row(align=True)
         value.enabled = owner.helios_use_reflectance
         value.prop(owner, "helios_reflectance", text="")
+
+        row = col.row(align=True)
+        row.prop(owner, "helios_use_spectra", text="Spectra")
+        value = row.row(align=True)
+        value.enabled = owner.helios_use_spectra
+        value.prop(owner, "helios_spectra", text="")
+
+        row = col.row(align=True)
+        row.prop(owner, "helios_use_is_ground", text="Ground flag")
+        value = row.row(align=True)
+        value.enabled = owner.helios_use_is_ground
+        value.prop(owner, "helios_is_ground", text="")
 
     def draw(self, context):
         layout = self.layout
@@ -270,6 +324,17 @@ class HELIOS_Survey_SubPanel(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         scene = context.scene
+        if not require_scene_properties(
+            layout,
+            scene,
+            "helios_root",
+            "helios_platform_type",
+            "scannerStgs_name",
+            "format_dropdown",
+            "verbosity_dropdown",
+            "helios_live_checkbox",
+        ):
+            return
         current_scannerStgs_name = scene.scannerStgs_name
             
         if scene.helios_root == "" or scene.helios_platform_type is None or current_scannerStgs_name == "":
@@ -300,7 +365,24 @@ class HELIOS_Scanner_Advanced_SubPanel(bpy.types.Panel):
         layout = self.layout
         scene = context.scene
 
-        if scene.helios_root == "" or scene.scannerStgs_name == "":
+        if not require_scene_properties(
+            layout,
+            scene,
+            "helios_root",
+            "scannerStgs_name",
+            "scannerStgs_advanced_enabled",
+            "scannerStgs_pulse_freq",
+            "scannerStgs_pulse_freq_choice",
+            "scannerStgs_head_rotation",
+            "scannerStgs_scan_freq",
+            "scannerStgs_horizontal_res",
+            "scannerStgs_vertical_res",
+            "scannerStgs_scan_angle",
+            "scannerStgs_beam_divergence_angle",
+        ):
+            return
+
+        if scene.scannerStgs_name == "":
             layout.label(text="")
             return
 
@@ -322,6 +404,15 @@ class HELIOS_Scanner_Advanced_SubPanel(bpy.types.Panel):
         left_side = row_split.row(align=True)
         left_side.prop(scene, "scannerStgs_scan_freq", text="Scan frequency")
         row_split.label(text="Hz")
+
+        constraints = get_scanner_constraints(scene.helios_root, scene.scannerStgs_name)
+        scan_frequency_range = format_scanner_constraint_range(
+            constraints.get("scan_frequency_min", float("nan")),
+            constraints.get("scan_frequency_max", float("nan")),
+            "Hz",
+        )
+        if scan_frequency_range:
+            col.label(text=scan_frequency_range)
         
         col.separator()
         row = col.row(align=True)
@@ -337,8 +428,15 @@ class HELIOS_Scanner_Advanced_SubPanel(bpy.types.Panel):
         row = col.row(align=True)
         row_split = row.split(factor=0.9, align=True)
         left_side = row_split.row(align=True)
-        left_side.prop(scene, "scannerStgs_pulse_freq", text="Pulse frequency")
-        row_split.label(text="Hz")
+        if constraints.get("pulse_frequencies"):
+            left_side.prop(scene, "scannerStgs_pulse_freq_choice", text="Pulse frequency")
+            row_split.label(text="")
+        else:
+            left_side.prop(scene, "scannerStgs_pulse_freq", text="Pulse frequency")
+            row_split.label(text="Hz")
+        pulse_frequencies = constraints.get("pulse_frequencies", [])
+        if pulse_frequencies:
+            col.label(text="Supported: " + ", ".join(f"{value:g}" for value in pulse_frequencies) + " Hz")
 
         row = col.row(align=True)
         row_split = row.split(factor=0.9, align=True)

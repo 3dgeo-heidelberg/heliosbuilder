@@ -410,14 +410,7 @@ def infer_helios_root(script_path, scene_part_paths):
 
 def platform_mode_from_name(platform_name):
     """Return the add-on platform mode for a HELIOS platform key."""
-    platform_name = (platform_name or "").lower()
-    if platform_name == "tripod":
-        return "TLS"
-    if "copter" in platform_name:
-        return "ULS"
-    if platform_name == "sr22":
-        return "ALS"
-    return "MLS"
+    return helios_utils.get_platform_mode(platform_name)
 
 
 def safe_set_enum_property(owner, property_name, value):
@@ -426,7 +419,7 @@ def safe_set_enum_property(owner, property_name, value):
         return False
     try:
         setattr(owner, property_name, value)
-    except (TypeError, ValueError):
+    except (AttributeError, TypeError, ValueError):
         return False
     return True
 
@@ -534,6 +527,7 @@ class ImportSceneOperator(bpy.types.Operator, ImportHelper):
         try:
             if window is not None:
                 window.cursor_modal_set('WAIT')
+            helios_utils.validate_scene_xml(self.filepath)
             tree = ET.parse(self.filepath)
             root = tree.getroot()
             imported_part_count = 0
@@ -1535,6 +1529,17 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
         for platform_object in platform_objects:
             scanners_to_import.append(platform_object["scannerStgs_name"])
             platforms_to_import.append(platform_object["helios_platform_type"])
+
+            scanner_errors = helios_utils.validate_platform_scanner_settings(
+                platform_object,
+                scene.helios_root,
+            )
+            if scanner_errors:
+                self.report(
+                    {'ERROR'},
+                    f"{platform_object.name}: {'; '.join(scanner_errors)}",
+                )
+                return {'CANCELLED'}
 
             if not scanner_settings_match(platform_objects[0], platform_object):
                 different_scannerStgs = True

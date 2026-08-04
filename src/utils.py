@@ -8,10 +8,30 @@ import numpy as np
 import re
 import shutil
 import subprocess
+from importlib import resources
 from mathutils import Matrix, Vector
 
+try:
+    from helios.platforms import PLATFORM_REGISTRY
+    from helios.scanner import SCANNER_REGISTRY
+    from helios.scanner import ScannerSettings
+    from helios.scene import Material as HeliosMaterial
+    from helios.settings import LogVerbosity, OutputFormat
+    from helios.validation import validate_xml_file
+except ImportError as exc:
+    PLATFORM_REGISTRY = {}
+    SCANNER_REGISTRY = {}
+    HELIOS_IMPORT_ERROR = str(exc)
+    ScannerSettings = None
+    HeliosMaterial = None
+    LogVerbosity = None
+    OutputFormat = None
+    validate_xml_file = None
+else:
+    HELIOS_IMPORT_ERROR = ""
 
-ADDON_MODULE_NAME = (__package__ or __name__).split(".")[0]
+
+ADDON_MODULE_NAME = __package__ or __name__.rpartition(".")[0] or __name__
 
 SCENE_PART_LOADERS = {"objloader", "geotiffloader", "xyzloader", "detailedvoxels"}
 NON_OBJ_SCENE_PART_LOADERS = SCENE_PART_LOADERS - {"objloader"}
@@ -21,8 +41,14 @@ SCENE_PREVIEW_RECENTER_THRESHOLD = 10000.0
 SCANNER_FOV_PREVIEW_PROP = "helios_scanner_fov_preview"
 SCANNER_FOV_PREVIEW_PLATFORM_PROP = "helios_scanner_fov_platform"
 SCANNER_FOV_PREVIEW_MATERIAL = "HELIOS Scanner FOV Preview"
-HELIOS_MTL_KEYS = ("helios_reflectance", "helios_classification")
+HELIOS_MTL_KEYS = (
+    "helios_reflectance",
+    "helios_classification",
+    "helios_spectra",
+    "helios_isGround",
+)
 HELIOS_OBJECT_SETTINGS_KEY = "__all__"
+_ENUM_ITEM_CACHE = {}
 
 _BBOX_QUERY_SCRIPT = """
 import json
@@ -155,53 +181,6 @@ print(json.dumps({"vertices": vertices, "faces": faces, "sample_step": step}, se
 """
 
 
-############ From HELIOS++ API scanner.py file
-#
-# Predefined scanners
-#
-
-SCANNER_REGISTRY: dict[str, tuple[str, str]] = {
-    # ALS Scanners
-    "leica_als50": ("data/scanners_als.xml", "leica_als50"),
-    "leica_als50_ii": ("data/scanners_als.xml", "leica_als50-ii"),
-    "optech_2033": ("data/scanners_als.xml", "optech_2033"),
-    "optech_3100": ("data/scanners_als.xml", "optech_3100"),
-    "optech_galaxy": ("data/scanners_als.xml", "optech_galaxy"),
-    "riegl_lms_q560": ("data/scanners_als.xml", "riegl_lms-q560"),
-    "riegl_lms_q780": ("data/scanners_als.xml", "riegl_lms-q780"),
-    "riegl_vq_780i": ("data/scanners_als.xml", "riegl_vq_780i"),
-    "riegl_vux_1uav": ("data/scanners_als.xml", "riegl_vux-1uav"),
-    "riegl_vux_1uav22": ("data/scanners_als.xml", "riegl_vux-1uav22"),
-    "riegl_vux_1ha22": ("data/scanners_als.xml", "riegl_vux-1ha22"),
-    "riegl_vq_880g": ("data/scanners_als.xml", "riegl_vq-880g"),
-    "riegl_vq_1560i": ("data/scanners_als.xml", "riegl_vq-1560i"),
-    "livox_mid70": ("data/scanners_als.xml", "livox_mid-70"),
-    "livox_mid100": ("data/scanners_als.xml", "livox-mid-100"),
-    "livox_mid100a": ("data/scanners_als.xml", "livox-mid-100a"),
-    "livox_mid100b": ("data/scanners_als.xml", "livox-mid-100b"),
-    "livox_mid100c": ("data/scanners_als.xml", "livox-mid-100c"),
-    "livox_mid100c": ("data/scanners_als.xml", "livox-mid-100c"),
-    "dji_zenmuse_l2_repetitive": ("data/scanners_als.xml", "dji-zenmuse-l2-repetitive"),
-    "dji_zenmuse_l2_non_repetitive": (
-        "data/scanners_als.xml",
-        "dji-zenmuse-l2-non-repetitive",
-    ),
-    # TLS Scanners
-    "riegl_vz_400": ("data/scanners_tls.xml", "riegl_vz400"),
-    "riegl_vz_1000": ("data/scanners_tls.xml", "riegl_vz1000"),
-    "riegl_vz_2000i": ("data/scanners_tls.xml", "riegl_vz2000i"),
-    "riegl_vz_600i": ("data/scanners_tls.xml", "riegl_vz600i"),
-    "riegl_vq_450": ("data/scanners_tls.xml", "riegl_vq-450"),
-    "livox_mid40": ("data/scanners_tls.xml", "livox_mid-40"),
-    "livox_mid70_tls": ("data/scanners_tls.xml", "livox_mid-70"),
-    "vlp16": ("data/scanners_tls.xml", "vlp16"),
-    "velodyne_hdl_64e": ("data/scanners_tls.xml", "velodyne_hdl-64e"),
-    "tractor_scanner": ("data/scanners_tls.xml", "tractorscanner"),
-    "pano_scanner": ("data/scanners_tls.xml", "panoscanner"),
-}
-############
-
-
 def get_addon_preferences(context):
     """Return this add-on's persisted preferences, if Blender exposes them."""
     addon = context.preferences.addons.get(ADDON_MODULE_NAME)
@@ -240,8 +219,58 @@ def get_helios_material_settings(owner):
         settings["helios_reflectance"] = format_helios_float(owner.helios_reflectance)
     if getattr(owner, "helios_use_classification", False):
         settings["helios_classification"] = str(int(owner.helios_classification))
+    if getattr(owner, "helios_use_spectra", False) and owner.helios_spectra:
+        settings["helios_spectra"] = owner.helios_spectra
+    if getattr(owner, "helios_use_is_ground", False):
+        settings["helios_isGround"] = str(bool(owner.helios_is_ground)).lower()
 
     return settings
+
+
+def get_output_format_items(self, context):
+    if OutputFormat is None:
+        return [('NONE', "HELIOS unavailable", HELIOS_IMPORT_ERROR)]
+    return [(item.name, item.name, f"HELIOS output format: {item.value}") for item in OutputFormat]
+
+
+def get_log_verbosity_items(self, context):
+    if LogVerbosity is None:
+        return [('NONE', "HELIOS unavailable", HELIOS_IMPORT_ERROR)]
+    return [(item.name, item.name.replace("_", " ").title(), item.__doc__ or "") for item in LogVerbosity]
+
+
+def get_helios_model_default(model_class, field_name, fallback):
+    """Read a HELIOS model default while keeping Blender-safe finite values."""
+    if model_class is None:
+        return fallback
+    try:
+        value = getattr(model_class(), field_name)
+        value = float(value) if isinstance(fallback, float) else int(value)
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return fallback
+    if isinstance(value, float) and not math.isfinite(value):
+        return fallback
+    return value
+
+
+def get_scanner_setting_default(field_name, fallback):
+    return get_helios_model_default(ScannerSettings, field_name, fallback)
+
+
+def get_material_default(field_name, fallback):
+    return get_helios_model_default(HeliosMaterial, field_name, fallback)
+
+
+def get_spectra_items(self, context):
+    items = []
+    try:
+        spectra_dir = resources.files("helios").joinpath("data/spectra")
+        for entry in spectra_dir.iterdir():
+            if entry.name.lower().endswith(".txt"):
+                items.append((entry.name, entry.name.removesuffix(".txt").replace("_", " ").title(), entry.name))
+    except (ModuleNotFoundError, FileNotFoundError, TypeError):
+        pass
+    return sorted(items, key=lambda item: item[1].casefold()) or [('NONE', "No spectra found", "")]
 
 
 def has_helios_material_settings(owner):
@@ -419,80 +448,54 @@ def patch_obj_materials_with_helios_settings(obj_path, obj):
 
 
 def get_platform_items(self, context):
-    """Callback to dynamically populate the scanner dropdown."""
+    """Populate platforms from the registry bundled with HELIOS."""
     items = []
-    root_path = context.scene.helios_root
+    for platform_key in PLATFORM_REGISTRY:
+        platform = get_platform_definition("", platform_key)
+        display_name = platform.get("name") if platform is not None else platform_key
+        platform_type = platform.get("type") if platform is not None else ""
+        description = f"HELIOS platform type: {platform_type}" if platform_type else ""
+        items.append((platform_key, display_name or platform_key, description))
 
-    # Construct the path to the XML
-    path_to_platforms = os.path.join(bpy.path.abspath(root_path), "python/helios/data/platforms.xml")
-    
-    if os.path.exists(path_to_platforms):
-        try:
-            tree = ET.parse(path_to_platforms)
-            xml_root = tree.getroot()
-            for platform in xml_root.findall("platform"):
-                s_id = platform.get("id")
-                if s_id:
-                    if s_id == "tripod":
-                        s_id_tripod = s_id
-                        continue
-                    elif "linearpath" not in s_id.lower():
-                        continue
-                    # Format: (identifier, display name, description)
-                    items.append((s_id.lower().replace("-", "_"), s_id, ""))
-            # sort items alphabetically
-            items.sort(key=lambda x: x[1])
-            # Ensure tripod is first
-            items.insert(0, (s_id_tripod, s_id_tripod, ""))
-        except Exception as e:
-            print(f"Error parsing XML: {e}")
-            
+    items.sort(key=lambda item: (item[0] != "tripod", item[1].casefold()))
     if not items:
-        items = [('NONE', "No Platforms Found", "")]
+        items = [('NONE', "HELIOS unavailable", HELIOS_IMPORT_ERROR)]
     
     return items
 
 
 def get_scanner_items(self, context):
-    """Callback to dynamically populate the scanner dropdown."""
-    root_path = context.scene.helios_root
-    
-    # Check if path exists
-    if not root_path:
-        return [('NONE', "Select root first", "")]
-
-    # Determine which XML to use based on platform type and make an header for the two types
-    all_items = []
-    als_items = []
-    tls_items = []
+    """Populate scanners from the registry bundled with HELIOS."""
+    items = []
     for scanner, scanner_definition in SCANNER_REGISTRY.items():
         scanner_xml_path, scanner_id = scanner_definition
-        item = (scanner, scanner, scanner_id)
-        if "als" in scanner_xml_path:
-            als_items.append(item)
-        elif "tls" in scanner_xml_path:
-            tls_items.append(item)
-                
-    if als_items:
-        all_items.append(("", "ALS Scanners", ""))
-        all_items.extend(als_items)
-    if tls_items:
-        all_items.append(("", "TLS/MLS Scanners", ""))
-        all_items.extend(tls_items)
+        scanner_element = get_scanner_definition("", scanner)
+        display_name = (
+            scanner_element.get("name")
+            if scanner_element is not None
+            else scanner_id
+        )
+        family = "ALS" if "als" in scanner_xml_path else "TLS/MLS"
+        label = f"{display_name or scanner} ({family})"
+        items.append((scanner, label, f"HELIOS scanner id: {scanner_id}"))
 
-    if not all_items:
-        return [('NONE', "No Scanners Found", "")]
-    
-    return all_items
+    if not items:
+        return [('NONE', "HELIOS unavailable", HELIOS_IMPORT_ERROR)]
+
+    return sorted(items, key=lambda item: item[1].casefold())
 
 
 def get_scanner_definition_path(root_path, scanner_key):
-    """Return the XML path and scanner id for a predefined scanner key."""
-    if not root_path or scanner_key not in SCANNER_REGISTRY:
+    """Return the bundled XML resource path and id for a scanner key."""
+    if scanner_key not in SCANNER_REGISTRY:
         return None, None
 
     scanner_xml_path, scanner_id = SCANNER_REGISTRY[scanner_key]
-    return os.path.join(bpy.path.abspath(root_path), "python/helios", scanner_xml_path), scanner_id
+    try:
+        resource_path = resources.files("helios").joinpath(scanner_xml_path)
+    except (ModuleNotFoundError, TypeError):
+        return None, None
+    return os.fspath(resource_path), scanner_id
 
 
 def get_scanner_definition(root_path, scanner_key):
@@ -520,15 +523,15 @@ def normalize_helios_xml_id(xml_id):
 
 
 def get_platform_definition(root_path, platform_key):
-    """Load the platform XML element for the selected predefined platform."""
-    if not root_path or not platform_key:
+    """Load a predefined platform from HELIOS's bundled XML resource."""
+    if not platform_key or platform_key not in PLATFORM_REGISTRY:
         return None
 
-    platform_key = normalize_helios_xml_id(platform_key)
-    platform_path = os.path.join(
-        bpy.path.abspath(root_path),
-        "python/helios/data/platforms.xml",
-    )
+    platform_xml_path, platform_id = PLATFORM_REGISTRY[platform_key]
+    try:
+        platform_path = os.fspath(resources.files("helios").joinpath(platform_xml_path))
+    except (ModuleNotFoundError, TypeError):
+        return None
     if not os.path.exists(platform_path):
         return None
 
@@ -539,11 +542,26 @@ def get_platform_definition(root_path, platform_key):
         return None
 
     for platform in xml_root.findall(".//platform"):
-        platform_id = platform.get("id")
-        if normalize_helios_xml_id(platform_id) == platform_key:
+        xml_platform_id = platform.get("id")
+        if xml_platform_id == platform_id:
             return platform
 
     return None
+
+
+def get_platform_mode(platform_key):
+    """Infer the add-on survey mode from a bundled HELIOS platform definition."""
+    platform = get_platform_definition("", platform_key)
+    platform_type = (platform.get("type") if platform is not None else "").lower()
+    platform_key = (platform_key or "").lower()
+
+    if platform_type == "static":
+        return "TLS"
+    if platform_type == "multicopter" or "copter" in platform_key:
+        return "ULS"
+    if platform_key == "sr22":
+        return "ALS"
+    return "MLS"
 
 
 def parse_xml_float(value, default=0.0):
@@ -657,6 +675,96 @@ def parse_scanner_number_list(value):
     return numbers
 
 
+def get_scanner_constraints(root_path, scanner_key):
+    """Return scanner-specific choices and limits from bundled HELIOS XML."""
+    scanner = get_scanner_definition(root_path, scanner_key)
+    if scanner is None:
+        return {}
+    return {
+        "pulse_frequencies": parse_scanner_number_list(scanner.get("pulseFreqs_Hz")),
+        "scan_frequency_min": parse_xml_float(scanner.get("scanFreqMin_Hz"), float("nan")),
+        "scan_frequency_max": parse_xml_float(scanner.get("scanFreqMax_Hz"), float("nan")),
+        "scan_angle_max": parse_xml_float(
+            scanner.get("scanAngleEffectiveMax_deg") or scanner.get("scanAngleMax_deg"),
+            float("nan"),
+        ),
+        "head_rotation_max": parse_xml_float(scanner.get("headRotatePerSecMax_deg"), float("nan")),
+    }
+
+
+def get_scanner_pulse_frequency_items(self, context):
+    scene = getattr(context, "scene", None) or getattr(bpy.context, "scene", None)
+    if scene is None:
+        return [('0', "0 Hz", "No active Blender scene")]
+    frequencies = get_scanner_constraints(
+        getattr(scene, "helios_root", ""),
+        getattr(scene, "scannerStgs_name", ""),
+    ).get("pulse_frequencies", [])
+    cache_key = getattr(scene, "scannerStgs_name", "") or "__current__"
+    if not frequencies:
+        current = int(getattr(scene, "scannerStgs_pulse_freq", 0))
+        items = [(str(current), f"{current:g} Hz", "Current pulse frequency")]
+    else:
+        items = [
+            (str(int(value)), f"{value:g} Hz", "Supported by the selected HELIOS scanner")
+            for value in frequencies
+        ]
+    _ENUM_ITEM_CACHE[cache_key] = items
+    return items
+
+
+def format_scanner_constraint_range(minimum, maximum, unit):
+    if not (math.isfinite(minimum) and math.isfinite(maximum)):
+        return ""
+    return f"Supported: {minimum:g}–{maximum:g} {unit}"
+
+
+def validate_platform_scanner_settings(platform_object, root_path=""):
+    """Validate stored platform settings against its bundled scanner XML."""
+    if not bool(platform_object.get("scannerStgs_advanced_enabled", False)):
+        return []
+    scanner_key = platform_object.get("scannerStgs_name", "")
+    constraints = get_scanner_constraints(root_path, scanner_key)
+    errors = []
+    pulse_frequencies = constraints.get("pulse_frequencies", [])
+    pulse_frequency = float(platform_object.get("scannerStgs_pulse_freq", 0))
+    if pulse_frequencies and pulse_frequency not in pulse_frequencies:
+        supported = ", ".join(f"{value:g}" for value in pulse_frequencies)
+        errors.append(f"pulse frequency {pulse_frequency:g} Hz is not one of {supported} Hz")
+
+    for property_name, minimum_key, maximum_key, label in (
+        ("scannerStgs_scan_freq", "scan_frequency_min", "scan_frequency_max", "scan frequency"),
+    ):
+        value = float(platform_object.get(property_name, 0))
+        minimum = constraints.get(minimum_key, float("nan"))
+        maximum = constraints.get(maximum_key, float("nan"))
+        if (
+            math.isfinite(minimum)
+            and math.isfinite(maximum)
+            and maximum > minimum
+            and not minimum <= value <= maximum
+        ):
+            errors.append(f"{label} {value:g} is outside {minimum:g}–{maximum:g}")
+
+    scan_angle_max = constraints.get("scan_angle_max", float("nan"))
+    scan_angle = abs(float(platform_object.get("scannerStgs_scan_angle", 0)))
+    if math.isfinite(scan_angle_max) and scan_angle > scan_angle_max:
+        errors.append(f"scan angle {scan_angle:g}° exceeds {scan_angle_max:g}°")
+
+    head_rotation_max = constraints.get("head_rotation_max", float("nan"))
+    head_rotation = abs(float(platform_object.get("scannerStgs_head_rotation", 0)))
+    if math.isfinite(head_rotation_max) and head_rotation > head_rotation_max:
+        errors.append(f"head rotation {head_rotation:g}°/s exceeds {head_rotation_max:g}°/s")
+    return errors
+
+
+def validate_scene_xml(xml_path):
+    """Validate a HELIOS scene XML with the schema bundled in the wheel."""
+    if validate_xml_file is None:
+        raise RuntimeError(f"HELIOS XML validation unavailable: {HELIOS_IMPORT_ERROR}")
+    validate_xml_file(xml_path, "xsd/scene.xsd")
+
+
 def get_scanner_profile_info(root_path, scanner_key):
     """Return display metadata for the selected scanner profile."""
     scanner_path, scanner_id = get_scanner_definition_path(root_path, scanner_key)
@@ -714,14 +822,8 @@ def platform_mode_for_fov_preview(scene, platform_obj=None):
 
     platform_key = platform_obj.get("helios_platform_type") if platform_obj is not None else ""
     platform_key = (platform_key or getattr(scene, "helios_platform_type", "") or "").lower()
-    if platform_key == "tripod":
-        return "TLS"
-    if "copter" in platform_key:
-        return "ULS"
-    if platform_key == "sr22":
-        return "ALS"
     if platform_key:
-        return "MLS"
+        return get_platform_mode(platform_key)
 
     return str(getattr(scene, "platform_mode", "") or "").upper()
 

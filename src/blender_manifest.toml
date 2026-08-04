@@ -1,0 +1,116 @@
+schema_version = "1.0.0"
+
+id = "helios_for_blender"
+version = "0.0.4"
+name = "HELIOS++ for Blender"
+tagline = "Compose and run HELIOS++ laser-scanning surveys"
+maintainer = "William Albert"
+type = "add-on"
+
+blender_version_min = "4.2.0"
+platforms = ["linux-x64"]
+
+license = [
+  "SPDX:GPL-3.0-or-later",
+]
+
+wheels = [
+  "./wheels/aiohappyeyeballs-2.7.1-py3-none-any.whl",
+  "./wheels/aiohttp-3.14.3-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+  "./wheels/aiohttp-3.14.3-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+  "./wheels/aiosignal-1.4.0-py3-none-any.whl",
+  "./wheels/annotated_types-0.8.0-py3-none-any.whl",
+  "./wheels/async_timeout-5.0.1-py3-none-any.whl",
+  "./wheels/attrs-26.1.0-py3-none-any.whl",
+  "./wheels/click-8.4.2-py3-none-any.whl",
+  "./wheels/click_option_group-0.5.9-py3-none-any.whl",
+  "./wheels/contourpy-1.3.2-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+  "./wheels/contourpy-1.3.2-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+  "./wheels/cycler-0.12.1-py3-none-any.whl",
+  "./wheels/elementpath-5.1.3-py3-none-any.whl",
+  "./wheels/flexcache-0.3-py3-none-any.whl",
+  "./wheels/flexparser-0.4-py3-none-any.whl",
+  "./wheels/fonttools-4.63.0-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+  "./wheels/fonttools-4.63.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+  "./wheels/frozenlist-1.8.0-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl",
+  "./wheels/frozenlist-1.8.0-cp313-cp313-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl",
+  "./wheels/helios-3.0.0a3.dev80+ge93d784d1-cp311-cp311-manylinux_2_28_x86_64.whl",
+  "./wheels/helios-3.0.0a3.dev80+ge93d784d1-cp313-cp313-manylinux_2_28_x86_64.whl",
+  "./wheels/idna-3.18-py3-none-any.whl",
+  "./wheels/importlib_resources-7.1.0-py3-none-any.whl",
+  "./wheels/jinja2-3.1.6-py3-none-any.whl",
+  "./wheels/jsonschema-4.26.0-py3-none-any.whl",
+  "./wheels/jsonschema_specifications-2025.9.1-py3-none-any.whl",
+  "./wheels/kiwisolver-1.5.0-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+  "./wheels/kiwisolver-1.5.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+  "./wheels/laspy-2.7.0-py3-none-any.whl",
+  "./wheels/lazrs-0.8.2-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+  "./wheels/lazrs-0.8.2-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+  "./wheels/markupsafe-3.0.3-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+  "./wheels/markupsafe-3.0.3-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+  "./wheels/matplotlib-3.11.1-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+  "./wheels/matplotlib-3.11.1-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+  "./wheels/more_itertools-11.1.0-py3-none-any.whl",
+  "./wheels/mpld3-0.5.12-py3-none-any.whl",
+  "./wheels/msgpack-1.2.1-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+  "./wheels/msgpack-1.2.1-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+  "./wheels/multidict-6.7.1-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+  "./wheels/multidict-6.7.1-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+  "./wheels/numpy-2.2.6-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+  "./wheels/numpy-2.2.6-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+  "./wheels/numpydantic-1.10.0-py3-none-any.whl",
+  "./wheels/packaging-26.2-py3-none-any.whl",
+  "./wheels/pillow-12.2.0-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+  "./wheels/pillow-12.2.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+  "./wheels/pint-0.25.3-py3-none-any.whl",
+  "./wheels/platformdirs-4.11.0-py3-none-any.whl",
+  "./wheels/propcache-0.5.2-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+  "./wheels/propcache-0.5.2-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+  "./wheels/pydantic-2.13.4-py3-none-any.whl",
+  "./wheels/pydantic_core-2.46.4-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+  "./wheels/pydantic_core-2.46.4-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+  "./wheels/pygments-2.20.0-py3-none-any.whl",
+  "./wheels/pyparsing-3.3.2-py3-none-any.whl",
+  "./wheels/python_dateutil-2.9.0.post0-py2.py3-none-any.whl",
+  "./wheels/pyyaml-6.0.3-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+  "./wheels/pyyaml-6.0.3-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+  "./wheels/referencing-0.37.0-py3-none-any.whl",
+  "./wheels/rpds_py-2026.6.3-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+  "./wheels/rpds_py-2026.6.3-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+  "./wheels/six-1.17.0-py2.py3-none-any.whl",
+  "./wheels/tqdm-4.70.0-py3-none-any.whl",
+  "./wheels/trame-2.5.2-py3-none-any.whl",
+  "./wheels/trame_client-3.13.2-py3-none-any.whl",
+  "./wheels/trame_common-1.2.6-py3-none-any.whl",
+  "./wheels/trame_components-2.5.0-py3-none-any.whl",
+  "./wheels/trame_deckgl-2.0.4-py3-none-any.whl",
+  "./wheels/trame_markdown-2.0.2-py3-none-any.whl",
+  "./wheels/trame_matplotlib-2.0.3-py3-none-any.whl",
+  "./wheels/trame_plotly-2.1.1-py3-none-any.whl",
+  "./wheels/trame_rca-2.8.0-py3-none-any.whl",
+  "./wheels/trame_router-2.3.0-py3-none-any.whl",
+  "./wheels/trame_server-3.13.0-py3-none-any.whl",
+  "./wheels/trame_simput-2.6.6-py3-none-any.whl",
+  "./wheels/trame_vega-2.1.1-py3-none-any.whl",
+  "./wheels/trame_vtk-2.11.15-py3-none-any.whl",
+  "./wheels/trame_vuetify-2.9.0-py3-none-any.whl",
+  "./wheels/typing_extensions-4.16.0-py3-none-any.whl",
+  "./wheels/typing_inspection-0.4.2-py3-none-any.whl",
+  "./wheels/vedo-2025.5.4-py3-none-any.whl",
+  "./wheels/vtk-9.6.2-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+  "./wheels/vtk-9.6.2-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+  "./wheels/wslink-2.5.7-py3-none-any.whl",
+  "./wheels/xmlschema-4.3.2-py3-none-any.whl",
+  "./wheels/yarl-1.24.5-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+  "./wheels/yarl-1.24.5-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+]
+
+[permissions]
+files = "Read HELIOS assets and write exported surveys and results"
+
+[build]
+paths_exclude_pattern = [
+  "__pycache__/",
+  ".*",
+  "*.zip",
+]

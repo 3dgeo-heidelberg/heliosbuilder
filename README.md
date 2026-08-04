@@ -11,34 +11,27 @@ In a compact Blender add-on, create your own scene and generate survey scripts c
 git clone https://github.com/wialb/HeliosExtensionSuite.git
 cd HeliosExtensionSuite
 ```
-2. Copy platform OBJ assets to HELIOS++ root and prepare the zipped add-on file
+2. Build the self-contained Blender Extension with Blender 4.2 or newer
 ```bash
-# Linux
-cp -r HeliosForBlender/platforms_obj </path/to/your/HELIOS++/root/>
-cd HeliosForBlender/src && zip HeliosForBlender.zip src/*
+blender --command extension build --source-dir src --output-dir dist
 ```
-```bash
-# Windows
-xcopy /e /s HeliosForBlender\platforms_obj "<\path\to\your\HELIOS++\root\>"
-cd HeliosForBlender\src && tar -a -c -f ..\HeliosForBlender.zip *
-```
-3. Install and enable the add-on:
-    - In Blender, Edit → Preferences → Add-ons → Top-right arrow → Install from Disk...
-    - Select the `HeliosForBlender.zip` file
+3. Install and enable the extension:
+    - In Blender, Edit → Preferences → Get Extensions → top-right menu → Install from Disk...
+    - Select the extension `.zip` created in `dist/`
 4. The panel will appear in the 3D Viewport Sidebar under the name "HELIOS++"      
     - Press `n` in the Blender 3D Viewport to toggle the sidebar.
 
+The extension bundles HELIOS++ and its Python dependencies. The current wheel set supports Linux x86-64 with Blender's CPython 3.11 or 3.13 runtime. No runtime `pip` installation is performed.
+
 ## 🗂️ Compatibility & Requirements
 
-**OS:** ![Linux](https://img.shields.io/badge/Linux-FCC624?logo=linux&logoColor=black)
-![Windows](https://custom-icon-badges.demolab.com/badge/Windows-0078D6?logo=windows11&logoColor=white)
+**OS:** ![Linux](https://img.shields.io/badge/Linux_x86--64-FCC624?logo=linux&logoColor=black)
 
 **Blender versions:**
-![Blender 3.6](https://img.shields.io/badge/Blender-3.6-orange?logo=blender&logoColor=white)
-![Blender 4.4](https://img.shields.io/badge/Blender-4.4-orange?logo=blender&logoColor=white)
+![Blender 4.2+](https://img.shields.io/badge/Blender-4.2%2B-orange?logo=blender&logoColor=white)
 ![Blender 5.0](https://img.shields.io/badge/Blender-5.0-orange?logo=blender&logoColor=white)
 
-![HELIOS++ API](https://img.shields.io/badge/HELIOS++_API-2.1-red)
+![HELIOS++ API](https://img.shields.io/badge/HELIOS++_API-3.0_alpha-red)
 
 ## 👥 UI Overview
 - `HELIOS++` main panel: workspace entry, root folder selector and access to subpanels.

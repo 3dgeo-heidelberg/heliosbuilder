@@ -20,6 +20,8 @@ parts/
 sdist/
 var/
 wheels/
+!src/wheels/
+!src/wheels/*.whl
 share/python-wheels/
 *.egg-info/
 .installed.cfg

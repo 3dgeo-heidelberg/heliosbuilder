@@ -3,19 +3,9 @@ from bpy.app.handlers import persistent
 from bpy.props import StringProperty, EnumProperty, IntProperty, FloatProperty, CollectionProperty, BoolProperty
 from bpy.utils import register_class, unregister_class
 
-from src.operators import *
-from src.utils import *
-from src.ui import *
-
-bl_info = {
-    "name": "HELIOS++ for Blender",
-    "author": "William Albert",
-    "version": (0, 0, 1),
-    "blender": (5, 0, 0),
-    "location": "Layout > 3D Viewport > Sidebar > HELIOS++",
-    "description": "The scene composition module for the HELIOS++ Extension Suite",
-    "category": "Science",
-}
+from .operators import *
+from .utils import *
+from .ui import *
 
 _syncing_platform_to_scene = False
 _last_platform_sync_signature = None
@@ -81,6 +71,11 @@ def update_scanner_profile(self, context):
 
     update_scanner_info(scene)
     apply_scanner_profile_to_scene(scene, scene.scannerStgs_name)
+    safe_set_enum_property(
+        scene,
+        "scannerStgs_pulse_freq_choice",
+        str(int(scene.scannerStgs_pulse_freq)),
+    )
     ScannerSettingsToPlatformOperator.execute(self, context)
 
 
@@ -96,6 +91,15 @@ def update_scanner_settings(self, context):
             scene.scannerStgs_max_vertical_angle = scene.scannerStgs_min_vertical_angle
 
     ScannerSettingsToPlatformOperator.execute(self, context)
+
+
+def update_scanner_pulse_frequency_choice(self, context):
+    try:
+        pulse_frequency = int(context.scene.scannerStgs_pulse_freq_choice)
+    except (AttributeError, TypeError, ValueError):
+        return
+    if context.scene.scannerStgs_pulse_freq != pulse_frequency:
+        context.scene.scannerStgs_pulse_freq = pulse_frequency
 
 
 def update_platform_type(self, context):
@@ -297,6 +301,8 @@ def set_scene_prop_if_present(scene, platform_obj, key):
 
     if getattr(scene, key) != value:
         setattr(scene, key, value)
+    if key == "scannerStgs_pulse_freq":
+        safe_set_enum_property(scene, "scannerStgs_pulse_freq_choice", str(value))
 
 
 def tag_view3d_ui_redraw(context):
@@ -458,6 +464,13 @@ def unregister_existing_class(cls):
 def register():
     scene = bpy.types.Scene
     persisted_helios_root = get_persisted_helios_root(bpy.context)
+    platform_items = get_platform_items(None, bpy.context)
+    scanner_items = get_scanner_items(None, bpy.context)
+    spectra_items = get_spectra_items(None, bpy.context)
+    verbosity_items = get_log_verbosity_items(None, None)
+    output_format_items = get_output_format_items(None, None)
+    verbosity_identifiers = {item[0] for item in verbosity_items}
+    output_format_identifiers = {item[0] for item in output_format_items}
 
     for cls in addon_classes():
         unregister_existing_class(cls)
@@ -485,36 +498,17 @@ def register():
 
     sync_persisted_helios_root_to_scenes()
     
-    scene.helios_platform_type = EnumProperty(
-        name="Platform type",
-        description="Type of platform to import",
-        update=update_platform_type,
-        items=get_platform_items
-    )
-
     scene.verbosity_dropdown = EnumProperty(
         name="Log Verbosity",
         description="Select the log verbosity level",
-        items=[
-            ('SILENT', "Silent", "Nothing will be reported"),
-            ('QUIET', "Quiet", "Only errors will be reported"),
-            ('TIME', "Time", "Time and errors will be reported"),
-            ('DEFAULT', "Default", "Errors, information and warnings will be reported"),
-            ('VERBOSE', "Verbose", "Everything will be reported")
-        ],
-        default='DEFAULT'
+        items=verbosity_items,
+        default='DEFAULT' if 'DEFAULT' in verbosity_identifiers else verbosity_items[0][0],
     )
     scene.format_dropdown = EnumProperty(
         name="Output Format",
         description="Select the output format",
-        items=[
-            ('LAS', "LAS", "LAS format"),
-            ('LAZ', "LAZ", "LAZ format"),
-            ('XYZ', "XYZ", "XYZ format"),
-            ('NPY', "NPY", "NumPy format"),
-            ('LASPY', "LASPy", "LASPy format")
-        ],
-        default='LAZ'
+        items=output_format_items,
+        default='LAZ' if 'LAZ' in output_format_identifiers else output_format_items[0][0],
     )
     scene.helios_live_checkbox = BoolProperty(name="Helios++ Live", default=False, description="Enable Helios++ live preview when running the survey script.")
 
@@ -524,33 +518,49 @@ def register():
     scene.tripod_x = FloatProperty(name="Tripod X", default=0.0, update=update_tripod_position)
     scene.tripod_y = FloatProperty(name="Tripod Y", default=0.0, update=update_tripod_position)
     scene.tripod_z = FloatProperty(name="Tripod Z", default=0.0, update=update_tripod_position)
-    
-    scene.scannerStgs_name = EnumProperty(
-        name="Predefined Scanners",
-        description="Select a predefined scanner from the XML",
-        update=update_scanner_profile,
-        items=get_scanner_items
+
+    scene.helios_platform_type = EnumProperty(
+        name="Platform type",
+        description="Type of platform to import",
+        update=update_platform_type,
+        items=platform_items,
+        default=platform_items[0][0],
     )
+
     scene.scanner_info_type = StringProperty(name="Scanner Type", default="")
     scene.scanner_info_family = StringProperty(name="Scanner Family", default="")
     scene.scanner_info_optics_type = StringProperty(name="Scanner Optics", default="")
     scene.scannerStgs_advanced_enabled = BoolProperty(name="Use Advanced Scanner Settings", default=False, update=update_scanner_settings, description="Enable editing and exporting advanced scanner settings.")
-    scene.scannerStgs_head_rotation = FloatProperty(name="Head Rotation", default=0.1, update=update_scanner_settings, description="Speed of scanner head rotation in degrees per second. Can be positive for counterclockwise rotation or negative for clockwise rotation. If this setting is a negative value, make sure that 'Rotation Start Angle' is larger than 'Rotation Stop Angle'.")
-    scene.scannerStgs_rotation_start_angle = FloatProperty(name="Rotation Start Angle", default=0, update=update_scanner_settings, description="Angles to start and stop scanner head rotation to define the horizontal FOV. The angle is counted *counter-clockwise from the positive y-Axis (= 0°). In contrast to a geodetic interpretation, we consider the y-Axis to be pointing North when working with georeferenced scene data, i.e., GeoTiff Inputs. Angles are assumed mathematically positive, i.e. going counter-clockwise, which is contrary to an azimuth value.")
-    scene.scannerStgs_rotation_stop_angle = FloatProperty(name="Rotation Stop Angle", default=360, update=update_scanner_settings, description="Angles to start and stop scanner head rotation to define the horizontal FOV. The angle is counted *counter-clockwise from the positive y-Axis (= 0°). In contrast to a geodetic interpretation, we consider the y-Axis to be pointing North when working with georeferenced scene data, i.e., GeoTiff Inputs. Angles are assumed mathematically positive, i.e. going counter-clockwise, which is contrary to an azimuth value.")
-    scene.scannerStgs_max_duration = FloatProperty(name="Duration of a scan", default=2, min=0, update=update_scanner_settings, description="The duration of a scan at this position in seconds. This is only relevant for static surveys using a scanner with Risley prisms.")
-    scene.scannerStgs_pulse_freq = IntProperty(name="Pulse Frequency", default=300000, update=update_scanner_settings, description="Pulse repetition frequency: number of laser pulses per second")
-    scene.scannerStgs_scan_angle = FloatProperty(name="Half Scan Angle", default=0, update=update_scanner_settings, description="(Vertical) half scan angle in degrees. A Scan Angle of 30 corresponds to ± 30° (60° swath)")
+    scene.scannerStgs_head_rotation = FloatProperty(name="Head Rotation", default=get_scanner_setting_default("head_rotation", 0.1), update=update_scanner_settings, description="Speed of scanner head rotation in degrees per second. Can be positive for counterclockwise rotation or negative for clockwise rotation. If this setting is a negative value, make sure that 'Rotation Start Angle' is larger than 'Rotation Stop Angle'.")
+    scene.scannerStgs_rotation_start_angle = FloatProperty(name="Rotation Start Angle", default=get_scanner_setting_default("rotation_start_angle", 0.0), update=update_scanner_settings, description="Angles to start and stop scanner head rotation to define the horizontal FOV. The angle is counted *counter-clockwise from the positive y-Axis (= 0°). In contrast to a geodetic interpretation, we consider the y-Axis to be pointing North when working with georeferenced scene data, i.e., GeoTiff Inputs. Angles are assumed mathematically positive, i.e. going counter-clockwise, which is contrary to an azimuth value.")
+    scene.scannerStgs_rotation_stop_angle = FloatProperty(name="Rotation Stop Angle", default=get_scanner_setting_default("rotation_stop_angle", 360.0), update=update_scanner_settings, description="Angles to start and stop scanner head rotation to define the horizontal FOV. The angle is counted *counter-clockwise from the positive y-Axis (= 0°). In contrast to a geodetic interpretation, we consider the y-Axis to be pointing North when working with georeferenced scene data, i.e., GeoTiff Inputs. Angles are assumed mathematically positive, i.e. going counter-clockwise, which is contrary to an azimuth value.")
+    scene.scannerStgs_max_duration = FloatProperty(name="Duration of a scan", default=get_scanner_setting_default("max_duration", 2.0), min=0, update=update_scanner_settings, description="The duration of a scan at this position in seconds. This is only relevant for static surveys using a scanner with Risley prisms.")
+    scene.scannerStgs_pulse_freq = IntProperty(name="Pulse Frequency", default=get_scanner_setting_default("pulse_frequency", 300000), update=update_scanner_settings, description="Pulse repetition frequency: number of laser pulses per second")
+    scene.scannerStgs_scan_angle = FloatProperty(name="Half Scan Angle", default=get_scanner_setting_default("scan_angle", 0.0), update=update_scanner_settings, description="(Vertical) half scan angle in degrees. A Scan Angle of 30 corresponds to ± 30° (60° swath)")
     scene.scannerStgs_min_vertical_angle = FloatProperty(name="Min Vertical Angle", default=-40, min=-90, max=90, update=update_scanner_settings, description="Independent minimum and maximum vertical scan angle. Can be positive or negative. Scan Angle=30 would correspond to 'Min Vertical Angle'=-30 and 'Max Vertical Angle' = 30")
     scene.scannerStgs_max_vertical_angle = FloatProperty(name="Max Vertical Angle", default=60, min=-90, max=90, update=update_scanner_settings, description="Independent minimum and maximum vertical scan angle. Can be positive or negative. Scan Angle=30 would correspond to 'Min Vertical Angle'=-30 and 'Max Vertical Angle' = 30")
-    scene.scannerStgs_scan_freq = FloatProperty(name="Scan Frequency", default=200.0, update=update_scanner_settings, description="Number of scan lines per second")
-    scene.scannerStgs_beam_divergence_angle = FloatProperty(name="Beam Divergence Angle", default=0.0003, update=update_scanner_settings, precision=5, description="the 1/e² beam divergence full-angle (default: 0.0003). If a technical sheet gives the beam divergence at the 1/e or at 50% peak intensity (full width half maximum/FWHM), it has to be converted")
-    scene.scannerStgs_trajectory_time_interval = FloatProperty(name="Trajectory Time Interval", default=0.01, update=update_scanner_settings, description="Time interval for the trajectory output file. If this is set to 0, no trajectory is written. For a measurement frequency of 100 Hz, enter 0.01")
+    scene.scannerStgs_scan_freq = FloatProperty(name="Scan Frequency", default=get_scanner_setting_default("scan_frequency", 200.0), update=update_scanner_settings, description="Number of scan lines per second")
+    scene.scannerStgs_beam_divergence_angle = FloatProperty(name="Beam Divergence Angle", default=get_scanner_setting_default("beam_divergence_angle", 0.003), update=update_scanner_settings, precision=5, description="The 1/e² beam divergence full-angle from HELIOS ScannerSettings.")
+    scene.scannerStgs_trajectory_time_interval = FloatProperty(name="Trajectory Time Interval", default=get_scanner_setting_default("trajectory_time_interval", 0.01), update=update_scanner_settings, description="Time interval for the trajectory output file. If this is set to 0, no trajectory is written. For a measurement frequency of 100 Hz, enter 0.01")
     # From HELIOS++ wiki: If the verticalResolution_deg or horizontalResolution_deg cannot be achieved due to scanner constraints (e.g. due to the scanFreqMin_Hz/scanFreqMax_Hz or the headRotatePerSecMax_deg values defined above), an error message will be printed and execution will be stopped.
-    scene.scannerStgs_vertical_res = FloatProperty(name="Vertical Resolution", default=0.0, update=update_scanner_settings, precision=4, description="Targeted resolution in degrees within the scan plane. Setting this will overwrite the 'Scan Frequency' value")
-    scene.scannerStgs_horizontal_res = FloatProperty(name="Horizontal Resolution", default=0.0, update=update_scanner_settings, precision=4, description= "Targeted resolution in degrees in the direction of the head rotation (for static platforms). Setting this will overwrite the 'Head Rotation' value")
+    scene.scannerStgs_vertical_res = FloatProperty(name="Vertical Resolution", default=get_scanner_setting_default("vertical_resolution", 0.0), update=update_scanner_settings, precision=4, description="Targeted resolution in degrees within the scan plane. Setting this will overwrite the 'Scan Frequency' value")
+    scene.scannerStgs_horizontal_res = FloatProperty(name="Horizontal Resolution", default=get_scanner_setting_default("horizontal_resolution", 0.0), update=update_scanner_settings, precision=4, description= "Targeted resolution in degrees in the direction of the head rotation (for static platforms). Setting this will overwrite the 'Head Rotation' value")
     scene.scannerFov_preview_enabled = BoolProperty(name="Show FOV Preview", default=False, update=update_scanner_fov_preview, description="Display a non-rendered preview of the current scanner field of view for visible platforms.")
     scene.scannerFov_preview_range = FloatProperty(name="FOV Preview Range", default=20.0, min=0.1, update=update_scanner_fov_preview, description="Distance in meters used to draw the scanner field-of-view preview.")
+
+    scene.scannerStgs_name = EnumProperty(
+        name="Predefined Scanners",
+        description="Select a predefined scanner from the XML",
+        update=update_scanner_profile,
+        items=scanner_items,
+        default=scanner_items[0][0],
+    )
+    scene.scannerStgs_pulse_freq_choice = EnumProperty(
+        name="Pulse Frequency",
+        description="Pulse frequencies supported by the selected HELIOS scanner",
+        items=get_scanner_pulse_frequency_items,
+        update=update_scanner_pulse_frequency_choice,
+    )
 
     scene.script_path = StringProperty(name="Script Path", default="", description="Path to save the generated HELIOS++ script")
 
@@ -567,7 +577,7 @@ def register():
     bpy.types.Object.helios_classification = IntProperty(
         name="Classification",
         description="HELIOS/LAS classification value written to exported materials",
-        default=0,
+        default=get_material_default("classification", 0),
         min=0,
         max=255,
     )
@@ -579,11 +589,15 @@ def register():
     bpy.types.Object.helios_reflectance = FloatProperty(
         name="Reflectance",
         description="HELIOS reflectance value written to exported materials",
-        default=50.0,
+        default=get_material_default("reflectance", 0.0),
         min=0.0,
         max=100.0,
         precision=3,
     )
+    bpy.types.Object.helios_use_spectra = BoolProperty(name="Use spectra", default=False)
+    bpy.types.Object.helios_spectra = EnumProperty(name="Spectra", items=spectra_items)
+    bpy.types.Object.helios_use_is_ground = BoolProperty(name="Use ground flag", default=False)
+    bpy.types.Object.helios_is_ground = BoolProperty(name="Ground", default=bool(get_material_default("is_ground", False)))
 
     bpy.types.Material.helios_material_enabled = BoolProperty(
         name="Use HELIOS material settings",
@@ -598,7 +612,7 @@ def register():
     bpy.types.Material.helios_classification = IntProperty(
         name="Classification",
         description="HELIOS/LAS classification value written to this exported material",
-        default=0,
+        default=get_material_default("classification", 0),
         min=0,
         max=255,
     )
@@ -610,11 +624,15 @@ def register():
     bpy.types.Material.helios_reflectance = FloatProperty(
         name="Reflectance",
         description="HELIOS reflectance value written to this exported material",
-        default=50.0,
+        default=get_material_default("reflectance", 0.0),
         min=0.0,
         max=100.0,
         precision=3,
     )
+    bpy.types.Material.helios_use_spectra = BoolProperty(name="Use spectra", default=False)
+    bpy.types.Material.helios_spectra = EnumProperty(name="Spectra", items=spectra_items)
+    bpy.types.Material.helios_use_is_ground = BoolProperty(name="Use ground flag", default=False)
+    bpy.types.Material.helios_is_ground = BoolProperty(name="Ground", default=bool(get_material_default("is_ground", False)))
 
     if sync_active_platform_to_scene_on_depsgraph not in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.append(sync_active_platform_to_scene_on_depsgraph)
@@ -647,52 +665,35 @@ def unregister():
         pass
     _last_platform_sync_signature = None
 
-    del scene.helios_root
-    del scene.helios_platform_type
-    del scene.verbosity_dropdown
-    del scene.format_dropdown
-    del scene.helios_live_checkbox
-
-    del scene.waypoints
-    del scene.platform_mode
-    del scene.platform_speed
-    del scene.tripod_x
-    del scene.tripod_y
-    del scene.tripod_z
-    del scene.scannerStgs_name
-    del scene.scanner_info_type
-    del scene.scanner_info_family
-    del scene.scanner_info_optics_type
-    del scene.scannerStgs_advanced_enabled
-    del scene.scannerStgs_head_rotation
-    del scene.scannerStgs_rotation_start_angle
-    del scene.scannerStgs_rotation_stop_angle
-    del scene.scannerStgs_max_duration
-    del scene.scannerStgs_pulse_freq
-    del scene.scannerStgs_scan_angle
-    del scene.scannerStgs_min_vertical_angle
-    del scene.scannerStgs_max_vertical_angle
-    del scene.scannerStgs_scan_freq
-    del scene.scannerStgs_beam_divergence_angle
-    del scene.scannerStgs_trajectory_time_interval
-    del scene.scannerStgs_vertical_res
-    del scene.scannerStgs_horizontal_res
-    del scene.scannerFov_preview_enabled
-    del scene.scannerFov_preview_range
-
-    del scene.script_path
-
-    del bpy.types.Object.helios_material_enabled
-    del bpy.types.Object.helios_use_classification
-    del bpy.types.Object.helios_classification
-    del bpy.types.Object.helios_use_reflectance
-    del bpy.types.Object.helios_reflectance
-
-    del bpy.types.Material.helios_material_enabled
-    del bpy.types.Material.helios_use_classification
-    del bpy.types.Material.helios_classification
-    del bpy.types.Material.helios_use_reflectance
-    del bpy.types.Material.helios_reflectance
+    scene_properties = (
+        "helios_root", "helios_platform_type", "verbosity_dropdown",
+        "format_dropdown", "helios_live_checkbox", "waypoints", "platform_mode",
+        "platform_speed", "tripod_x", "tripod_y", "tripod_z", "scannerStgs_name",
+        "scanner_info_type", "scanner_info_family", "scanner_info_optics_type",
+        "scannerStgs_advanced_enabled", "scannerStgs_head_rotation",
+        "scannerStgs_rotation_start_angle", "scannerStgs_rotation_stop_angle",
+        "scannerStgs_max_duration", "scannerStgs_pulse_freq",
+        "scannerStgs_pulse_freq_choice", "scannerStgs_scan_angle",
+        "scannerStgs_min_vertical_angle", "scannerStgs_max_vertical_angle",
+        "scannerStgs_scan_freq", "scannerStgs_beam_divergence_angle",
+        "scannerStgs_trajectory_time_interval", "scannerStgs_vertical_res",
+        "scannerStgs_horizontal_res", "scannerFov_preview_enabled",
+        "scannerFov_preview_range", "script_path",
+    )
+    material_properties = (
+        "helios_material_enabled", "helios_use_classification",
+        "helios_classification", "helios_use_reflectance", "helios_reflectance",
+        "helios_use_spectra", "helios_spectra", "helios_use_is_ground",
+        "helios_is_ground",
+    )
+    for owner, property_names in (
+        (scene, scene_properties),
+        (bpy.types.Object, material_properties),
+        (bpy.types.Material, material_properties),
+    ):
+        for property_name in property_names:
+            if hasattr(owner, property_name):
+                delattr(owner, property_name)
 
     for cls in reversed(addon_classes()):
         try:
