@@ -1,5 +1,6 @@
 import bpy
 import sys
+import time
 from .operators import *
 from .utils import *
 
@@ -44,7 +45,7 @@ class HELIOSPanel(bpy.types.Panel):
     HELIOS++ Add-On UI Panel.
 
     This panel provides the user interface in the 3D Viewport Sidebar for
-    selecting the HELIOS++ root folder, importing scenes, and importing
+    selecting the survey output directory, importing scenes, and importing
     and animating trajectories.
     """
     bl_label = "HELIOS++"
@@ -61,7 +62,7 @@ class HELIOSPanel(bpy.types.Panel):
         if not require_scene_properties(layout, scene, "helios_root"):
             return
 
-        layout.label(text="HELIOS++ root folder")
+        layout.label(text="Output directory")
         layout.prop(scene, "helios_root", text="")
         # layout.operator(ImportHeliosRootFolder.bl_idname, text="Select folder", icon='FILE_FOLDER')
 
@@ -146,14 +147,13 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
             left_side.prop(scene, "scannerStgs_max_vertical_angle", text="Max")
         row_split.label(text="   °")
 
-        if has_fixed_cone:
-            pass
-            # col.label(text="Scan duration:")
-            # row = col.row(align=True)
-            # row_split = row.split(factor=0.9, align=True)
-            # left_side = row_split.row(align=True)
-            # left_side.prop(scene, "scannerStgs_max_duration", text="Time")
-            # row_split.label(text="   s")
+        if scene.platform_mode == "TLS":
+            col.label(text="Scan duration:")
+            row = col.row(align=True)
+            row_split = row.split(factor=0.9, align=True)
+            left_side = row_split.row(align=True)
+            left_side.prop(scene, "scannerStgs_max_duration", text="Time")
+            row_split.label(text="   s")
 
 
         # Just a button to execute the tripod positioning without file import
@@ -461,12 +461,34 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
 
     def draw(self, context):
         layout = self.layout
-        
-        # center the label
-        layout.label(text="HELIOS++ Script")
+        state = get_direct_run_state()
+
+        layout.label(text="HELIOS++ Survey")
         col = layout.column()
         col.scale_y = 1.5
         row = col.row(align=True)
-        row.separator(factor=1.0)
         row.operator(CreateHeliosScriptOperator.bl_idname, text="Create", icon='FILE_SCRIPT')
-        row.separator(factor=1.0)
+        run_row = row.row(align=True)
+        run_row.enabled = not state["running"]
+        run_row.operator(RunHeliosDirectOperator.bl_idname, text="Run", icon='PLAY')
+
+        if state["running"]:
+            elapsed = max(0.0, time.monotonic() - state["started_at"])
+            status_row = layout.row(align=True)
+            status_row.label(text=f"{state['status']}: {elapsed:.1f} s", icon='TIME')
+            status_row.operator(
+                CancelHeliosDirectOperator.bl_idname,
+                text="Cancel",
+                icon='CANCEL',
+            )
+        elif state["status"] == "Completed":
+            layout.label(text="Simulation completed", icon='CHECKMARK')
+            if state["result"]:
+                layout.label(text=state["result"][:120])
+        elif state["status"] == "Failed":
+            layout.label(text="Simulation failed; see console", icon='ERROR')
+            error_lines = [line for line in state["error"].splitlines() if line.strip()]
+            if error_lines:
+                layout.label(text=error_lines[-1][:120])
+        elif state["status"] == "Cancelled":
+            layout.label(text="Simulation cancelled", icon='CANCEL')

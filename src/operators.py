@@ -6,6 +6,10 @@ import bpy
 import csv
 import math
 import numpy as np
+import importlib.util
+import subprocess
+import threading
+import time
 from mathutils import Vector
 from datetime import datetime
 from bpy.props import StringProperty
@@ -37,6 +41,95 @@ BASIC_SCANNER_SETTING_KEYS = (
 
 HELIOS_SCRIPT_METADATA_BEGIN = "# HELIOS_FOR_BLENDER_METADATA_BEGIN"
 HELIOS_SCRIPT_METADATA_END = "# HELIOS_FOR_BLENDER_METADATA_END"
+
+_DIRECT_RUN_LOCK = threading.Lock()
+_DIRECT_RUN_PROCESS = None
+_DIRECT_RUN_LOG_FILE = None
+_DIRECT_RUN_STATE = {
+    "running": False,
+    "status": "Idle",
+    "error": "",
+    "result": "",
+    "script_path": "",
+    "log_path": "",
+    "started_at": 0.0,
+    "finished_at": 0.0,
+    "cancel_requested": False,
+}
+
+
+def absolute_blender_path(path, fallback=""):
+    """Resolve Blender-relative and ordinary relative paths absolutely."""
+    return os.path.abspath(bpy.path.abspath(path or fallback))
+
+
+def get_direct_run_state():
+    with _DIRECT_RUN_LOCK:
+        return dict(_DIRECT_RUN_STATE)
+
+
+def update_direct_run_state(**changes):
+    with _DIRECT_RUN_LOCK:
+        _DIRECT_RUN_STATE.update(changes)
+
+
+def direct_run_redraw_timer():
+    global _DIRECT_RUN_PROCESS, _DIRECT_RUN_LOG_FILE
+
+    process = _DIRECT_RUN_PROCESS
+    if process is not None:
+        return_code = process.poll()
+        if return_code is not None:
+            if _DIRECT_RUN_LOG_FILE is not None:
+                _DIRECT_RUN_LOG_FILE.close()
+                _DIRECT_RUN_LOG_FILE = None
+
+            state = get_direct_run_state()
+            error = ""
+            if return_code != 0 and state.get("log_path"):
+                try:
+                    with open(state["log_path"], "r", encoding="utf-8", errors="replace") as log_file:
+                        error = log_file.read()[-8000:]
+                except OSError as exc:
+                    error = str(exc)
+
+            was_cancelled = bool(state.get("cancel_requested"))
+            update_direct_run_state(
+                running=False,
+                status=("Cancelled" if was_cancelled else
+                        "Completed" if return_code == 0 else "Failed"),
+                error="" if was_cancelled else error,
+                finished_at=time.monotonic(),
+            )
+            _DIRECT_RUN_PROCESS = None
+
+    try:
+        for window in bpy.context.window_manager.windows:
+            for area in window.screen.areas:
+                if area.type == 'VIEW_3D':
+                    area.tag_redraw()
+    except Exception:
+        pass
+    return 0.25 if get_direct_run_state()["running"] else None
+
+
+def shutdown_direct_run_process():
+    """Stop a process owned by this add-on and release its log handle."""
+    global _DIRECT_RUN_PROCESS, _DIRECT_RUN_LOG_FILE
+
+    process = _DIRECT_RUN_PROCESS
+    if process is not None and process.poll() is None:
+        process.terminate()
+    if _DIRECT_RUN_LOG_FILE is not None:
+        _DIRECT_RUN_LOG_FILE.close()
+        _DIRECT_RUN_LOG_FILE = None
+    _DIRECT_RUN_PROCESS = None
+    update_direct_run_state(
+        running=False,
+        status="Cancelled",
+        cancel_requested=True,
+        finished_at=time.monotonic(),
+    )
 
 
 def scanner_advanced_settings_enabled(platform_object):
@@ -270,7 +363,7 @@ def build_helios_script_metadata(scene, platform_objects):
 
     return {
         "version": 1,
-        "helios_root": bpy.path.abspath(scene.helios_root),
+        "helios_root": absolute_blender_path(scene.helios_root, "//output"),
         "platform": platform_metadata,
         "scanner": {
             "profile": primary_scanner_profile,
@@ -394,7 +487,7 @@ def parse_helios_script(script_path):
 
 
 def infer_helios_root(script_path, scene_part_paths):
-    """Infer the HELIOS root folder from a script or exported scene paths."""
+    """Infer the legacy survey workspace from a script or exported scene paths."""
     script_dir = os.path.dirname(os.path.abspath(script_path))
     if os.path.basename(script_dir) == "heliosForBlender":
         return os.path.dirname(script_dir)
@@ -477,7 +570,7 @@ def apply_script_scanner_settings_to_scene(scene, script_data):
 
 class ImportHeliosRootFolder(bpy.types.Operator, ImportHelper):
     """
-    Select the root folder for HELIOS++ data.
+    Select the directory for survey output.
 
     This operator allows you to choose the root directory containing
     HELIOS++ data files. The selected folder will be stored in the
@@ -491,15 +584,15 @@ class ImportHeliosRootFolder(bpy.types.Operator, ImportHelper):
     filter_glob: StringProperty(default="", options={'HIDDEN'})
 
     directory: StringProperty(
-        name="Root folder",
-        description="Select the root folder for HELIOS++ data",
+        name="Output directory",
+        description="Select the directory for generated surveys and results",
         subtype='DIR_PATH'
     )
 
     def execute(self, context):
         context.scene.helios_root = self.directory
         helios_utils.set_persisted_helios_root(context, self.directory)
-        self.report({'INFO'}, f"HELIOS++ root set to: {self.directory}")
+        self.report({'INFO'}, f"Output directory set to: {self.directory}")
         return {'FINISHED'}
 
 class ImportSceneOperator(bpy.types.Operator, ImportHelper):
@@ -518,12 +611,7 @@ class ImportSceneOperator(bpy.types.Operator, ImportHelper):
 
     def execute(self, context):
         scene = context.scene
-        helios_root = scene.helios_root
         window = context.window
-
-        if not helios_root:
-            self.report({'ERROR'}, "Select a HELIOS++ root folder first...")
-            return {'CANCELLED'}
         try:
             if window is not None:
                 window.cursor_modal_set('WAIT')
@@ -544,7 +632,7 @@ class ImportSceneOperator(bpy.types.Operator, ImportHelper):
                     continue
 
                 source_path = helios_utils.resolve_scene_part_path(
-                    helios_root,
+                    os.path.dirname(self.filepath),
                     part_spec["loader_params"].get("filepath"),
                 )
                 if not source_path:
@@ -1028,15 +1116,8 @@ class ImportPlatformOperator(PlatformImportHelpers, bpy.types.Operator, ImportHe
         scene = context.scene
         platform_type = scene.helios_platform_type
         
-        helios_root = scene.helios_root
-        if not helios_root:
-            self.report({'ERROR'}, "Select a HELIOS++ root folder first.")
-            return {'CANCELLED'}
-        
         up_axis = 'Z'
         forward_axis = 'Y'
-        
-        platforms_folder = os.path.join(helios_root, "platforms_obj")
         platform_obj = None
 
         # Deselect all objects before import
@@ -1465,7 +1546,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
     automatically exported as a single OBJ file and linked to your
     survey file. This operator generates a HELIOS++ survey using
     the settings specified in the Blender UI. The script is saved
-    to the HELIOS++ root folder.
+    to the selected output directory.
     """
 
     bl_idname = "wm.create_helios_script"
@@ -1473,12 +1554,10 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
 
     def execute(self, context):
         scene = context.scene
-        helios_root = context.scene.helios_root
+        helios_root = absolute_blender_path(context.scene.helios_root, "//output")
 
         # Check if path exists
-        if not helios_root:
-            self.report({'ERROR'}, "No HELIOS++ root folder specified...")
-            return {'CANCELLED'}
+        os.makedirs(helios_root, exist_ok=True)
 
         # Check if user selected objects for the scene
         selected_objs = [
@@ -1502,7 +1581,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
         
         # Export objects as a single OBJ
         folder = datetime.now().strftime("%Y%m%d_%H%M%S")
-        export_dir = os.path.join(bpy.path.abspath(scene.helios_root), r"data/sceneparts", f"{folder}")
+        export_dir = os.path.join(helios_root, r"data/sceneparts", f"{folder}")
         os.makedirs(export_dir, exist_ok=True)
         scene_obj_path = os.path.join(f"{export_dir}", "scene_exported.obj")
 
@@ -1622,6 +1701,8 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 for enum, platform_object in enumerate(platform_objects):
                     if enum == 0 or different_scannerStgs:
                         advanced_settings_enabled = scanner_advanced_settings_enabled(platform_object)
+                        platform_mode = platform_object.get("platform_mode", "TLS")
+                        optics_type = platform_object.get("scanner_info_optics_type", "")
                         script_file.write("scanner_settings = helios.ScannerSettings(\n")
                         if advanced_settings_enabled:
                             script_file.write("    pulse_frequency={},\n".format(platform_object["scannerStgs_pulse_freq"]))
@@ -1636,9 +1717,26 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                                 script_file.write("    horizontal_resolution={:.5f} * helios.units.deg,\n".format(platform_object["scannerStgs_horizontal_res"]))
                             else:
                                 script_file.write("    head_rotation={:.3f},    # °/s\n".format(platform_object["scannerStgs_head_rotation"]))
+                        elif platform_mode == "TLS" and optics_type != "risley":
+                            scan_duration = float(
+                                platform_object.get("scannerStgs_max_duration", 0.0) or 0.0
+                            )
+                            if scan_duration <= 0.0:
+                                scan_duration = max(float(scene.scannerStgs_max_duration), 2.0)
+                            rotation_start = float(platform_object["scannerStgs_rotation_start_angle"])
+                            rotation_stop = float(platform_object["scannerStgs_rotation_stop_angle"])
+                            derived_head_rotation = (
+                                rotation_stop - rotation_start
+                            ) / scan_duration
+                            if abs(derived_head_rotation) > 1e-9:
+                                script_file.write(
+                                    "    head_rotation={:.3f},    # °/s, derived from FOV and duration\n".format(
+                                        derived_head_rotation
+                                    )
+                                )
                         
                         # If it's not a Risley scanner
-                        if "risley" != platform_object.get("scanner_info_optics_type"):
+                        if "risley" != optics_type:
                             script_file.write("    rotation_start_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_rotation_start_angle"]))
                             script_file.write("    rotation_stop_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_rotation_stop_angle"]))
                             if advanced_settings_enabled:
@@ -1655,9 +1753,13 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                         script_file.write("    x={},\n".format(platform_object.location.x))
                         script_file.write("    y={},\n".format(platform_object.location.y))
                         script_file.write("    z={}".format(platform_object.location.z))
-                        max_duration = platform_object.get("scannerStgs_max_duration")
-                        if max_duration:
-                            script_file.write(",\n    max_duration={:.2f} * helios.units.s".format(max_duration))
+                        max_duration = float(
+                            platform_object.get("scannerStgs_max_duration", 0.0) or 0.0
+                        )
+                        if max_duration <= 0.0:
+                            max_duration = max(float(scene.scannerStgs_max_duration), 2.0)
+                            platform_object["scannerStgs_max_duration"] = max_duration
+                        script_file.write(",\n    max_duration={:.2f} * helios.units.s".format(max_duration))
                         script_file.write("\n)\n\n")
                     else:
                         with_traj = True
@@ -1696,9 +1798,11 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                     script_file.write("    trajectory_settings=trajectory_settings\n")
                     script_file.write(")\n")
 
-                script_file.write("survey.run(\n")
+                output_dir = helios_root
+                script_file.write("result = survey.run(\n")
                 script_file.write("    verbosity=LogVerbosity.{},\n".format(scene.verbosity_dropdown))
                 script_file.write("    format=OutputFormat.{},\n".format(scene.format_dropdown))
+                script_file.write("    output_dir={!r},\n".format(output_dir))
                 script_file.write("    live={}\n".format(scene.helios_live_checkbox))
                 script_file.write(")\n\n")
                 write_commented_helios_metadata(
@@ -1746,3 +1850,133 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
         except Exception as e:
             self.report({'ERROR'}, str(e))
             return {'CANCELLED'}
+
+
+class RunHeliosDirectOperator(bpy.types.Operator):
+    """Export the current survey and execute it with the available HELIOS package."""
+
+    bl_idname = "wm.run_helios_direct"
+    bl_label = "Run HELIOS++"
+    bl_options = {'REGISTER'}
+
+    @classmethod
+    def poll(cls, context):
+        if get_direct_run_state()["running"]:
+            cls.poll_message_set("A HELIOS++ simulation is already running")
+            return False
+        return True
+
+    def execute(self, context):
+        global _DIRECT_RUN_PROCESS, _DIRECT_RUN_LOG_FILE
+
+        if helios_utils.HELIOS_IMPORT_ERROR:
+            self.report(
+                {'ERROR'},
+                f"HELIOS runtime unavailable: {helios_utils.HELIOS_IMPORT_ERROR}",
+            )
+            return {'CANCELLED'}
+
+        if context.scene.helios_live_checkbox:
+            self.report(
+                {'ERROR'},
+                "HELIOS live viewer is not supported for background direct runs; disable Helios++ live.",
+            )
+            return {'CANCELLED'}
+
+        if context.scene.format_dropdown in {'NPY', 'LASPY'}:
+            self.report(
+                {'ERROR'},
+                "Direct background runs require LAS, LAZ, or XYZ output; "
+                "NPY and LASPY only return data to the Python process.",
+            )
+            return {'CANCELLED'}
+
+        generation_result = bpy.ops.wm.create_helios_script()
+        if 'FINISHED' not in generation_result:
+            return {'CANCELLED'}
+
+        script_path = absolute_blender_path(context.scene.script_path)
+        if not script_path or not os.path.isfile(script_path):
+            self.report({'ERROR'}, "The HELIOS++ survey script was not created.")
+            return {'CANCELLED'}
+
+        helios_spec = importlib.util.find_spec("helios")
+        if helios_spec is None or not helios_spec.submodule_search_locations:
+            self.report({'ERROR'}, "Could not locate HELIOS in Blender's Python environment.")
+            return {'CANCELLED'}
+        helios_package_dir = os.fspath(next(iter(helios_spec.submodule_search_locations)))
+        environment_site_packages = os.path.dirname(helios_package_dir)
+        subprocess_env = os.environ.copy()
+        existing_python_path = subprocess_env.get("PYTHONPATH", "")
+        subprocess_env["PYTHONPATH"] = (
+            environment_site_packages
+            if not existing_python_path
+            else environment_site_packages + os.pathsep + existing_python_path
+        )
+
+        run_directory = absolute_blender_path(context.scene.helios_root, "//output")
+        log_path = os.path.splitext(script_path)[0] + ".log"
+        try:
+            _DIRECT_RUN_LOG_FILE = open(log_path, "w", encoding="utf-8")
+            _DIRECT_RUN_PROCESS = subprocess.Popen(
+                [
+                    bpy.app.binary_path,
+                    "--background",
+                    "--python-use-system-env",
+                    "--python-exit-code",
+                    "1",
+                    "--python",
+                    script_path,
+                ],
+                cwd=run_directory,
+                env=subprocess_env,
+                stdout=_DIRECT_RUN_LOG_FILE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+        except (OSError, ValueError) as exc:
+            if _DIRECT_RUN_LOG_FILE is not None:
+                _DIRECT_RUN_LOG_FILE.close()
+                _DIRECT_RUN_LOG_FILE = None
+            _DIRECT_RUN_PROCESS = None
+            self.report({'ERROR'}, f"Could not start HELIOS++: {exc}")
+            return {'CANCELLED'}
+
+        update_direct_run_state(
+            running=True,
+            status="Running",
+            error="",
+            result=run_directory,
+            script_path=script_path,
+            log_path=log_path,
+            started_at=time.monotonic(),
+            finished_at=0.0,
+            cancel_requested=False,
+        )
+
+        if not bpy.app.timers.is_registered(direct_run_redraw_timer):
+            bpy.app.timers.register(direct_run_redraw_timer, first_interval=0.1)
+
+        self.report({'INFO'}, "HELIOS++ simulation started.")
+        return {'FINISHED'}
+
+
+class CancelHeliosDirectOperator(bpy.types.Operator):
+    """Stop the active background HELIOS process."""
+
+    bl_idname = "wm.cancel_helios_direct"
+    bl_label = "Cancel HELIOS++"
+    bl_options = {'REGISTER'}
+
+    @classmethod
+    def poll(cls, context):
+        return bool(get_direct_run_state()["running"] and _DIRECT_RUN_PROCESS is not None)
+
+    def execute(self, context):
+        process = _DIRECT_RUN_PROCESS
+        if process is None or process.poll() is not None:
+            return {'CANCELLED'}
+        process.terminate()
+        update_direct_run_state(status="Cancelling", cancel_requested=True)
+        self.report({'INFO'}, "Stopping HELIOS++ simulation.")
+        return {'FINISHED'}

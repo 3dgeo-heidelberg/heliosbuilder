@@ -410,10 +410,10 @@ class HELIOSAddonPreferences(bpy.types.AddonPreferences):
     bl_idname = ADDON_MODULE_NAME
 
     helios_root: StringProperty(
-        name="HELIOS++ root folder",
-        description="Stored HELIOS++ root folder",
+        name="Output directory",
+        description="Directory for generated survey files and simulation results",
         subtype='DIR_PATH',
-        default="",
+        default="//output",
         update=update_persisted_helios_root,
     )
 
@@ -423,6 +423,7 @@ class HELIOSAddonPreferences(bpy.types.AddonPreferences):
 
 def addon_classes():
     return (
+        WaypointItem,
         HELIOSAddonPreferences,
         ImportHeliosRootFolder,
         ImportSceneOperator,
@@ -432,6 +433,9 @@ def addon_classes():
         SetRotationAnglesFromSelectionOperator,
         UpdateScannerFOVPreviewOperator,
         ClearScannerFOVPreviewOperator,
+        CreateHeliosScriptOperator,
+        RunHeliosDirectOperator,
+        CancelHeliosDirectOperator,
         HELIOSPanel,
         HELIOS_Scene_SubPanel,
         HELIOS_Scanner_SubPanel,
@@ -440,8 +444,6 @@ def addon_classes():
         HELIOS_Survey_SubPanel,
         HELIOS_ExportScript_SubPanel,
         HELIOS_Scanner_Advanced_SubPanel,
-        CreateHeliosScriptOperator,
-        WaypointItem,
     )
 
 
@@ -463,7 +465,7 @@ def unregister_existing_class(cls):
 
 def register():
     scene = bpy.types.Scene
-    persisted_helios_root = get_persisted_helios_root(bpy.context)
+    persisted_helios_root = get_persisted_helios_root(bpy.context) or "//output"
     platform_items = get_platform_items(None, bpy.context)
     scanner_items = get_scanner_items(None, bpy.context)
     spectra_items = get_spectra_items(None, bpy.context)
@@ -483,8 +485,8 @@ def register():
             register_class(cls)
 
     scene.helios_root = StringProperty(
-        name="HELIOS++ root folder",
-        description="Root folder",
+        name="Output directory",
+        description="Directory for generated survey files and simulation results",
         subtype='DIR_PATH',
         default=persisted_helios_root,
         update=update_helios_root,
@@ -534,7 +536,7 @@ def register():
     scene.scannerStgs_head_rotation = FloatProperty(name="Head Rotation", default=get_scanner_setting_default("head_rotation", 0.1), update=update_scanner_settings, description="Speed of scanner head rotation in degrees per second. Can be positive for counterclockwise rotation or negative for clockwise rotation. If this setting is a negative value, make sure that 'Rotation Start Angle' is larger than 'Rotation Stop Angle'.")
     scene.scannerStgs_rotation_start_angle = FloatProperty(name="Rotation Start Angle", default=get_scanner_setting_default("rotation_start_angle", 0.0), update=update_scanner_settings, description="Angles to start and stop scanner head rotation to define the horizontal FOV. The angle is counted *counter-clockwise from the positive y-Axis (= 0°). In contrast to a geodetic interpretation, we consider the y-Axis to be pointing North when working with georeferenced scene data, i.e., GeoTiff Inputs. Angles are assumed mathematically positive, i.e. going counter-clockwise, which is contrary to an azimuth value.")
     scene.scannerStgs_rotation_stop_angle = FloatProperty(name="Rotation Stop Angle", default=get_scanner_setting_default("rotation_stop_angle", 360.0), update=update_scanner_settings, description="Angles to start and stop scanner head rotation to define the horizontal FOV. The angle is counted *counter-clockwise from the positive y-Axis (= 0°). In contrast to a geodetic interpretation, we consider the y-Axis to be pointing North when working with georeferenced scene data, i.e., GeoTiff Inputs. Angles are assumed mathematically positive, i.e. going counter-clockwise, which is contrary to an azimuth value.")
-    scene.scannerStgs_max_duration = FloatProperty(name="Duration of a scan", default=get_scanner_setting_default("max_duration", 2.0), min=0, update=update_scanner_settings, description="The duration of a scan at this position in seconds. This is only relevant for static surveys using a scanner with Risley prisms.")
+    scene.scannerStgs_max_duration = FloatProperty(name="Duration of a scan", default=2.0, min=0.01, update=update_scanner_settings, description="Maximum duration of each static scan in seconds.")
     scene.scannerStgs_pulse_freq = IntProperty(name="Pulse Frequency", default=get_scanner_setting_default("pulse_frequency", 300000), update=update_scanner_settings, description="Pulse repetition frequency: number of laser pulses per second")
     scene.scannerStgs_scan_angle = FloatProperty(name="Half Scan Angle", default=get_scanner_setting_default("scan_angle", 0.0), update=update_scanner_settings, description="(Vertical) half scan angle in degrees. A Scan Angle of 30 corresponds to ± 30° (60° swath)")
     scene.scannerStgs_min_vertical_angle = FloatProperty(name="Min Vertical Angle", default=-40, min=-90, max=90, update=update_scanner_settings, description="Independent minimum and maximum vertical scan angle. Can be positive or negative. Scan Angle=30 would correspond to 'Min Vertical Angle'=-30 and 'Max Vertical Angle' = 30")
@@ -659,8 +661,11 @@ def unregister():
         bpy.app.handlers.depsgraph_update_post.remove(sync_active_platform_to_scene_on_depsgraph)
 
     try:
+        shutdown_direct_run_process()
         if bpy.app.timers.is_registered(sync_active_platform_to_scene_timer):
             bpy.app.timers.unregister(sync_active_platform_to_scene_timer)
+        if bpy.app.timers.is_registered(direct_run_redraw_timer):
+            bpy.app.timers.unregister(direct_run_redraw_timer)
     except Exception:
         pass
     _last_platform_sync_signature = None

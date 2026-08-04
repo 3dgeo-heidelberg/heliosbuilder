@@ -21,7 +21,7 @@ blender --command extension build --source-dir src --output-dir dist
 4. The panel will appear in the 3D Viewport Sidebar under the name "HELIOS++"      
     - Press `n` in the Blender 3D Viewport to toggle the sidebar.
 
-The extension bundles HELIOS++ and its Python dependencies. The current wheel set supports Linux x86-64 with Blender's CPython 3.11 or 3.13 runtime. No runtime `pip` installation is performed.
+HELIOS++ and its Python dependencies must be installed in a Python environment compatible with Blender. Launch Blender with `--python-use-system-env` and expose that environment through `PYTHONPATH`.
 
 ## 🗂️ Compatibility & Requirements
 
@@ -34,22 +34,25 @@ The extension bundles HELIOS++ and its Python dependencies. The current wheel se
 ![HELIOS++ API](https://img.shields.io/badge/HELIOS++_API-3.0_alpha-red)
 
 ## 👥 UI Overview
-- `HELIOS++` main panel: workspace entry, root folder selector and access to subpanels.
+- `HELIOS++` main panel: configurable output directory and access to subpanels.
 - `Scene Import`: XML-based scene importer.
 - `Platform Configuration`: pick platform type, add tripod (manual positioning) or import waypoints for MLS, ALS and ULS.
 - `Scanner Configuration`: adjust head rotation, scan angles, pulse frequency, resolutions and beam divergence.
-- `Export script`: export a HELIOS++ Python survey script based on selected objects and settings.
+- `Export script`: create a standalone HELIOS++ Python survey script or run the survey directly with HELIOS from Blender's Python environment.
 
 ## ⌨ Usage
-❗ Make sure you copied the platform OBJ assets to your HELIOS++ root folder.❗
-1. In the HELIOS++ panel set the HELIOS++ root folder (this should point to your HELIOS++ installation/data root).
+1. The output directory defaults to `//output`, meaning an `output` folder beside the saved `.blend` file. Change it in the HELIOS++ panel when needed.
 2. Manually import and position your scene objects. If you already have an XML scene file ready, in "Scene Import" use `Import HELIOS++ from XML` to import sceneparts referenced by the XML file.
 3. In "Platform Configuration" choose a platform type. For Tripods, specifiy a position, for moving platforms, specify waypoints.
 <!--use `Import trajectory` to load a `.trj` file and create an animated platform object.-->
 4. In "Scanner Configuration", choose a scanner and configure the parameters.
 5. Click "Confirm" to add the platform and scanner to the survey
     - To change the parameters of a scanner, select its platform in the scene modify the scanner settings.
-6. Generate a HELIOS++ API script via "Create HELIOS++ Script". The script will be saved in your HELIOS++ root folder.
+6. In the survey section, choose:
+    - `Create` to save a standalone HELIOS++ API script in the selected output directory.
+    - `Run` to create the script and execute it in a background Blender process using HELIOS from the active Python environment. Progress and cancellation remain available in the panel; results are written to the selected output directory and the run log is saved beside the generated script.
+
+Direct background execution currently supports LAS, LAZ and XYZ output. Disable the HELIOS++ live viewer before running directly; NPY, LASPY and the live viewer remain available through a created standalone script.
 
 ## 📜 License
 - TODO

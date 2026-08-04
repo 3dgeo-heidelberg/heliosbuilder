@@ -190,7 +190,7 @@ def get_addon_preferences(context):
 
 
 def get_persisted_helios_root(context):
-    """Return the stored HELIOS++ root folder from add-on preferences."""
+    """Return the stored survey output directory from add-on preferences."""
     preferences = get_addon_preferences(context)
     if preferences is None:
         return ""
@@ -198,7 +198,7 @@ def get_persisted_helios_root(context):
 
 
 def set_persisted_helios_root(context, root_path):
-    """Store the HELIOS++ root folder in add-on preferences."""
+    """Store the survey output directory in add-on preferences."""
     preferences = get_addon_preferences(context)
     if preferences is not None:
         preferences.helios_root = root_path
@@ -1362,7 +1362,7 @@ def parse_scene_part(part):
 
 
 def resolve_scene_part_path(root_path, asset_path):
-    """Resolve a scene-part asset path against the HELIOS root folder."""
+    """Resolve a scene-part asset path against its scene XML directory."""
     if not asset_path:
         return None
 
