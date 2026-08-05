@@ -6,16 +6,16 @@ import bpy
 import csv
 import math
 import numpy as np
-import importlib.util
-import subprocess
 import threading
 import time
+import traceback
 from mathutils import Vector
 from datetime import datetime
 from bpy.props import StringProperty
 from bpy_extras.io_utils import ImportHelper
 
 from . import utils as helios_utils
+from . import in_memory as helios_memory
 
 
 ADVANCED_SCANNER_SETTING_KEYS = (
@@ -43,8 +43,7 @@ HELIOS_SCRIPT_METADATA_BEGIN = "# HELIOS_FOR_BLENDER_METADATA_BEGIN"
 HELIOS_SCRIPT_METADATA_END = "# HELIOS_FOR_BLENDER_METADATA_END"
 
 _DIRECT_RUN_LOCK = threading.Lock()
-_DIRECT_RUN_PROCESS = None
-_DIRECT_RUN_LOG_FILE = None
+_DIRECT_RUN_THREAD = None
 _DIRECT_RUN_STATE = {
     "running": False,
     "status": "Idle",
@@ -74,34 +73,10 @@ def update_direct_run_state(**changes):
 
 
 def direct_run_redraw_timer():
-    global _DIRECT_RUN_PROCESS, _DIRECT_RUN_LOG_FILE
+    global _DIRECT_RUN_THREAD
 
-    process = _DIRECT_RUN_PROCESS
-    if process is not None:
-        return_code = process.poll()
-        if return_code is not None:
-            if _DIRECT_RUN_LOG_FILE is not None:
-                _DIRECT_RUN_LOG_FILE.close()
-                _DIRECT_RUN_LOG_FILE = None
-
-            state = get_direct_run_state()
-            error = ""
-            if return_code != 0 and state.get("log_path"):
-                try:
-                    with open(state["log_path"], "r", encoding="utf-8", errors="replace") as log_file:
-                        error = log_file.read()[-8000:]
-                except OSError as exc:
-                    error = str(exc)
-
-            was_cancelled = bool(state.get("cancel_requested"))
-            update_direct_run_state(
-                running=False,
-                status=("Cancelled" if was_cancelled else
-                        "Completed" if return_code == 0 else "Failed"),
-                error="" if was_cancelled else error,
-                finished_at=time.monotonic(),
-            )
-            _DIRECT_RUN_PROCESS = None
+    if _DIRECT_RUN_THREAD is not None and not _DIRECT_RUN_THREAD.is_alive():
+        _DIRECT_RUN_THREAD = None
 
     try:
         for window in bpy.context.window_manager.windows:
@@ -114,22 +89,13 @@ def direct_run_redraw_timer():
 
 
 def shutdown_direct_run_process():
-    """Stop a process owned by this add-on and release its log handle."""
-    global _DIRECT_RUN_PROCESS, _DIRECT_RUN_LOG_FILE
+    """Clear a finished in-process run during add-on shutdown."""
+    global _DIRECT_RUN_THREAD
 
-    process = _DIRECT_RUN_PROCESS
-    if process is not None and process.poll() is None:
-        process.terminate()
-    if _DIRECT_RUN_LOG_FILE is not None:
-        _DIRECT_RUN_LOG_FILE.close()
-        _DIRECT_RUN_LOG_FILE = None
-    _DIRECT_RUN_PROCESS = None
-    update_direct_run_state(
-        running=False,
-        status="Cancelled",
-        cancel_requested=True,
-        finished_at=time.monotonic(),
-    )
+    if _DIRECT_RUN_THREAD is not None and _DIRECT_RUN_THREAD.is_alive():
+        return
+    _DIRECT_RUN_THREAD = None
+    update_direct_run_state(running=False, status="Idle")
 
 
 def scanner_advanced_settings_enabled(platform_object):
@@ -147,12 +113,11 @@ def write_scanner_head_rotation(script_file, head_rotation, comment="deg/s"):
 
 
 def scanner_max_duration(platform_object, scene):
-    max_duration = float(
-        platform_object.get("scannerStgs_max_duration", 0.0) or 0.0
-    )
-    if max_duration <= 0.0:
-        max_duration = max(float(scene.scannerStgs_max_duration), 2.0)
-    return max_duration
+    if "scannerStgs_max_duration" in platform_object:
+        configured_duration = platform_object.get("scannerStgs_max_duration", 0.0)
+    else:
+        configured_duration = scene.scannerStgs_max_duration
+    return max(float(configured_duration or 0.0), 0.0)
 
 
 def scanner_rotation_interval(platform_object, full_revolution_if_equal=False):
@@ -548,7 +513,7 @@ def parse_helios_script(script_path):
 def infer_helios_root(script_path, scene_part_paths):
     """Infer the legacy survey workspace from a script or exported scene paths."""
     script_dir = os.path.dirname(os.path.abspath(script_path))
-    if os.path.basename(script_dir) == "heliosForBlender":
+    if os.path.basename(script_dir) == "survey":
         return os.path.dirname(script_dir)
 
     for scene_path in scene_part_paths:
@@ -1597,6 +1562,16 @@ class ClearScannerFOVPreviewOperator(bpy.types.Operator):
         return {'FINISHED'}
 
 
+def selected_scene_meshes(context):
+    return [
+        obj for obj in context.selected_objects
+        if obj.type == 'MESH'
+        and "platform_" not in obj.name.lower()
+        and not obj.get("helios_placeholder")
+        and not helios_utils.is_scanner_fov_preview_object(obj)
+    ]
+
+
 class CreateHeliosScriptOperator(bpy.types.Operator):
     """
     Create a HELIOS++ Python script based on current settings.
@@ -1619,13 +1594,12 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
         os.makedirs(helios_root, exist_ok=True)
 
         # Check if user selected objects for the scene
-        selected_objs = [
-            obj for obj in bpy.context.selected_objects
-            if obj.type == 'MESH'
-            and not helios_utils.is_scanner_fov_preview_object(obj)
-        ]
+        selected_objs = selected_scene_meshes(context)
         if not selected_objs:
-            self.report({'ERROR'}, "No selected objects to export a scene...")
+            self.report(
+                {'ERROR'},
+                "Select at least one scene mesh; platforms and previews are excluded.",
+            )
             return {'CANCELLED'}
         
         # Check if there is a platform in the scene
@@ -1638,16 +1612,12 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
             self.report({'ERROR'}, "No platform found in the scene...")
             return {'CANCELLED'}
         
-        # Export objects as a single OBJ
-        folder = datetime.now().strftime("%Y%m%d_%H%M%S")
-        export_dir = os.path.join(helios_root, r"data/sceneparts", f"{folder}")
-        os.makedirs(export_dir, exist_ok=True)
-        scene_obj_path = os.path.join(f"{export_dir}", "scene_exported.obj")
-
-        # Create the HELIOS++ script
+        # Keep the generated script, scene parts, trajectories, and results together.
         now = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-        os.makedirs(os.path.join(helios_root, "heliosForBlender"), exist_ok=True)
-        scene.script_path = os.path.join(helios_root, "heliosForBlender", f"run_survey_{now}.py")
+        survey_dir = os.path.join(helios_root, f"helios_survey_{now}")
+        os.makedirs(survey_dir, exist_ok=True)
+        export_dir = survey_dir
+        scene.script_path = os.path.join(survey_dir, f"helios_survey_{now}.py")
 
         # Change scanner and platform names to their respective module format
         scanners_to_import = []
@@ -1701,8 +1671,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                     continue
 
                 trajectory_path = os.path.join(
-                    helios_root,
-                    "heliosForBlender",
+                    survey_dir,
                     f"trajectory_{bpy.path.clean_name(platform_object.name)}_{now}.trj",
                 )
                 sample_count = helios_utils.export_platform_animation_trajectory(
@@ -1784,14 +1753,15 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                                 head_rotation = platform_object["scannerStgs_head_rotation"]
                         elif platform_mode == "TLS" and optics_type != "risley":
                             scan_duration = scanner_max_duration(platform_object, scene)
-                            head_rotation = scanner_head_rotation_for_duration(
-                                platform_object,
-                                scan_duration,
-                                full_revolution_if_equal=(optics_type == "rotating"),
-                            )
-                            head_rotation_comment = (
-                                "deg/s, derived from FOV and scannerStgs_max_duration"
-                            )
+                            if scan_duration > 0.0:
+                                head_rotation = scanner_head_rotation_for_duration(
+                                    platform_object,
+                                    scan_duration,
+                                    full_revolution_if_equal=(optics_type == "rotating"),
+                                )
+                                head_rotation_comment = (
+                                    "deg/s, derived from FOV and scannerStgs_max_duration"
+                                )
 
                         if head_rotation is None and horizontal_resolution == 0.0:
                             head_rotation = platform_object.get(
@@ -1805,22 +1775,20 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                                 head_rotation_comment,
                             )
 
-                        # If it's not a Risley scanner
-                        if "risley" != optics_type:
-                            rotation_start, rotation_stop = scanner_rotation_interval(
-                                platform_object,
-                                full_revolution_if_equal=(
-                                    not advanced_settings_enabled
-                                    and platform_mode == "TLS"
-                                    and optics_type == "rotating"
-                                ),
-                            )
-                            script_file.write("    rotation_start_angle={:.2f} * helios.units.deg,\n".format(rotation_start))
-                            script_file.write("    rotation_stop_angle={:.2f} * helios.units.deg,\n".format(rotation_stop))
-                            if advanced_settings_enabled:
-                                script_file.write("    beam_divergence_angle={:.5f} * helios.units.rad,\n".format(platform_object["scannerStgs_beam_divergence_angle"]))
-                            script_file.write("    min_vertical_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_min_vertical_angle"]))
-                            script_file.write("    max_vertical_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_max_vertical_angle"]))
+                        rotation_start, rotation_stop = scanner_rotation_interval(
+                            platform_object,
+                            full_revolution_if_equal=(
+                                not advanced_settings_enabled
+                                and platform_mode == "TLS"
+                                and optics_type == "rotating"
+                            ),
+                        )
+                        script_file.write("    rotation_start_angle={:.2f} * helios.units.deg,\n".format(rotation_start))
+                        script_file.write("    rotation_stop_angle={:.2f} * helios.units.deg,\n".format(rotation_stop))
+                        if advanced_settings_enabled:
+                            script_file.write("    beam_divergence_angle={:.5f} * helios.units.rad,\n".format(platform_object["scannerStgs_beam_divergence_angle"]))
+                        script_file.write("    min_vertical_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_min_vertical_angle"]))
+                        script_file.write("    max_vertical_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_max_vertical_angle"]))
                             
                         script_file.write(")\n\n")
 
@@ -1832,9 +1800,10 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                         script_file.write("    y={},\n".format(platform_object.location.y))
                         script_file.write("    z={}".format(platform_object.location.z))
                         max_duration = scanner_max_duration(platform_object, scene)
-                        if float(platform_object.get("scannerStgs_max_duration", 0.0) or 0.0) <= 0.0:
+                        if "scannerStgs_max_duration" not in platform_object:
                             platform_object["scannerStgs_max_duration"] = max_duration
-                        script_file.write(",\n    max_duration={:.2f} * helios.units.s".format(max_duration))
+                        if max_duration > 0.0:
+                            script_file.write(",\n    max_duration={:.2f} * helios.units.s".format(max_duration))
                         script_file.write("\n)\n\n")
                     else:
                         with_traj = True
@@ -1873,7 +1842,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                     script_file.write("    trajectory_settings=trajectory_settings\n")
                     script_file.write(")\n")
 
-                output_dir = helios_root
+                output_dir = survey_dir
                 script_file.write("result = survey.run(\n")
                 script_file.write("    verbosity=LogVerbosity.{},\n".format(scene.verbosity_dropdown))
                 script_file.write("    format=OutputFormat.{},\n".format(scene.format_dropdown))
@@ -1927,8 +1896,196 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
             return {'CANCELLED'}
 
 
+def _material_color_components(material, attribute, fallback):
+    values = getattr(material, attribute, fallback) if material is not None else fallback
+    values = tuple(float(value) for value in values)
+    return (values[0], values[1], values[2], 0.0)
+
+
+def _snapshot_mesh_materials(obj, evaluated_obj, mesh, loop_triangles):
+    object_settings = helios_utils.get_helios_material_settings(obj)
+    material_indices = {}
+    for triangle_index, loop_triangle in enumerate(loop_triangles):
+        material_index = mesh.polygons[loop_triangle.polygon_index].material_index
+        material_indices.setdefault(material_index, []).append(triangle_index)
+
+    snapshots = []
+    for material_index, triangle_indices in material_indices.items():
+        material = None
+        if material_index < len(evaluated_obj.material_slots):
+            material = evaluated_obj.material_slots[material_index].material
+
+        settings = {}
+        if material is not None:
+            settings.update(helios_utils.get_helios_material_settings(material))
+        settings.update(object_settings)
+
+        if material is None and not settings:
+            continue
+
+        material_name = (
+            material.name
+            if material is not None
+            else f"HELIOS_{bpy.path.clean_name(obj.name)}"
+        )
+        snapshots.append(
+            helios_memory.MaterialSnapshot(
+                name=material_name,
+                triangle_indices=np.asarray(triangle_indices, dtype=np.int64),
+                diffuse_components=_material_color_components(
+                    material,
+                    "diffuse_color",
+                    (0.8, 0.8, 0.8, 1.0),
+                ),
+                specular_components=_material_color_components(
+                    material,
+                    "specular_color",
+                    (0.0, 0.0, 0.0),
+                ),
+                settings=settings,
+            )
+        )
+    return snapshots
+
+
+def snapshot_blender_mesh(obj, depsgraph):
+    evaluated_obj = obj.evaluated_get(depsgraph)
+    mesh = evaluated_obj.to_mesh(
+        preserve_all_data_layers=True,
+        depsgraph=depsgraph,
+    )
+    if mesh is None:
+        raise ValueError(f"Could not evaluate mesh '{obj.name}'.")
+
+    try:
+        mesh.calc_loop_triangles()
+        loop_triangles = list(mesh.loop_triangles)
+        if not loop_triangles:
+            raise ValueError(f"Mesh '{obj.name}' has no triangles.")
+
+        local_vertices = np.empty((len(mesh.vertices), 3), dtype=np.float64)
+        mesh.vertices.foreach_get("co", local_vertices.ravel())
+        world_matrix = np.asarray(evaluated_obj.matrix_world, dtype=np.float64)
+        world_vertices = (
+            local_vertices @ world_matrix[:3, :3].T
+            + world_matrix[:3, 3]
+        )
+        triangles = np.asarray(
+            [tuple(loop_triangle.vertices) for loop_triangle in loop_triangles],
+            dtype=np.int32,
+        )
+        materials = _snapshot_mesh_materials(
+            obj,
+            evaluated_obj,
+            mesh,
+            loop_triangles,
+        )
+        return helios_memory.MeshSnapshot(
+            name=obj.name,
+            vertices=np.ascontiguousarray(world_vertices),
+            triangles=np.ascontiguousarray(triangles),
+            materials=materials,
+        )
+    finally:
+        evaluated_obj.to_mesh_clear()
+
+
+def _platform_setting(platform_object, scene, key, fallback=0.0):
+    return platform_object.get(key, getattr(scene, key, fallback))
+
+
+def snapshot_tls_leg(platform_object, scene):
+    optics_type = str(
+        _platform_setting(platform_object, scene, "scanner_info_optics_type", "")
+    ).lower()
+    advanced_enabled = scanner_advanced_settings_enabled(platform_object)
+    max_duration = scanner_max_duration(platform_object, scene)
+    rotation_start, rotation_stop = scanner_rotation_interval(
+        platform_object,
+        full_revolution_if_equal=(
+            not advanced_enabled and optics_type == "rotating"
+        ),
+    )
+    head_rotation = float(
+        _platform_setting(platform_object, scene, "scannerStgs_head_rotation")
+    )
+    if (
+        not advanced_enabled
+        and optics_type != "risley"
+        and max_duration > 0.0
+    ):
+        head_rotation = (rotation_stop - rotation_start) / max_duration
+
+    position = platform_object.matrix_world.translation
+    return helios_memory.LegSnapshot(
+        name=platform_object.name,
+        position=(float(position.x), float(position.y), float(position.z)),
+        optics_type=optics_type,
+        advanced_enabled=advanced_enabled,
+        max_duration=max_duration,
+        head_rotation=head_rotation,
+        rotation_start_angle=rotation_start,
+        rotation_stop_angle=rotation_stop,
+        pulse_frequency=int(
+            _platform_setting(platform_object, scene, "scannerStgs_pulse_freq", 0)
+        ),
+        scan_angle=float(
+            _platform_setting(platform_object, scene, "scannerStgs_scan_angle")
+        ),
+        min_vertical_angle=float(
+            _platform_setting(platform_object, scene, "scannerStgs_min_vertical_angle")
+        ),
+        max_vertical_angle=float(
+            _platform_setting(platform_object, scene, "scannerStgs_max_vertical_angle")
+        ),
+        scan_frequency=float(
+            _platform_setting(platform_object, scene, "scannerStgs_scan_freq")
+        ),
+        vertical_resolution=float(
+            _platform_setting(platform_object, scene, "scannerStgs_vertical_res")
+        ),
+        horizontal_resolution=float(
+            _platform_setting(platform_object, scene, "scannerStgs_horizontal_res")
+        ),
+        beam_divergence_angle=float(
+            _platform_setting(
+                platform_object,
+                scene,
+                "scannerStgs_beam_divergence_angle",
+            )
+        ),
+    )
+
+
+def run_helios_memory_worker(snapshot):
+    try:
+        result = helios_memory.run_survey(snapshot)
+    except Exception:
+        error = traceback.format_exc()
+        print(error)
+        update_direct_run_state(
+            running=False,
+            status="Failed",
+            error=error,
+            finished_at=time.monotonic(),
+        )
+        return
+
+    if len(result.point_clouds) == 1:
+        result_path = str(result.point_clouds[0])
+    else:
+        result_path = str(result.output_dir)
+    update_direct_run_state(
+        running=False,
+        status="Completed",
+        error="",
+        result=result_path,
+        finished_at=time.monotonic(),
+    )
+
+
 class RunHeliosDirectOperator(bpy.types.Operator):
-    """Export the current survey and execute it with the available HELIOS package."""
+    """Run a static HELIOS survey from in-memory Blender geometry."""
 
     bl_idname = "wm.run_helios_direct"
     bl_label = "Run HELIOS++"
@@ -1942,7 +2099,7 @@ class RunHeliosDirectOperator(bpy.types.Operator):
         return True
 
     def execute(self, context):
-        global _DIRECT_RUN_PROCESS, _DIRECT_RUN_LOG_FILE
+        global _DIRECT_RUN_THREAD
 
         if helios_utils.HELIOS_IMPORT_ERROR:
             self.report(
@@ -1954,80 +2111,119 @@ class RunHeliosDirectOperator(bpy.types.Operator):
         if context.scene.helios_live_checkbox:
             self.report(
                 {'ERROR'},
-                "HELIOS live viewer is not supported for background direct runs; disable Helios++ live.",
+                "HELIOS live viewer is not supported for in-process runs.",
             )
             return {'CANCELLED'}
 
         if context.scene.format_dropdown in {'NPY', 'LASPY'}:
             self.report(
                 {'ERROR'},
-                "Direct background runs require LAS, LAZ, or XYZ output; "
-                "NPY and LASPY only return data to the Python process.",
+                "Select LAS, LAZ, or XYZ to write a point cloud.",
             )
             return {'CANCELLED'}
 
-        generation_result = bpy.ops.wm.create_helios_script()
-        if 'FINISHED' not in generation_result:
+        scene_objects = selected_scene_meshes(context)
+        if not scene_objects:
+            self.report(
+                {'ERROR'},
+                "Select at least one scene mesh; platforms and previews are excluded.",
+            )
             return {'CANCELLED'}
 
-        script_path = absolute_blender_path(context.scene.script_path)
-        if not script_path or not os.path.isfile(script_path):
-            self.report({'ERROR'}, "The HELIOS++ survey script was not created.")
+        platform_objects = [
+            obj for obj in context.view_layer.objects
+            if "platform_" in obj.name.lower()
+            and obj.visible_get()
+            and not helios_utils.is_scanner_fov_preview_object(obj)
+        ]
+        if not platform_objects:
+            self.report({'ERROR'}, "No visible platform found in the scene.")
             return {'CANCELLED'}
 
-        helios_spec = importlib.util.find_spec("helios")
-        if helios_spec is None or not helios_spec.submodule_search_locations:
-            self.report({'ERROR'}, "Could not locate HELIOS in Blender's Python environment.")
+        platform_modes = {
+            platform_object.get("platform_mode", "TLS")
+            for platform_object in platform_objects
+        }
+        if platform_modes != {"TLS"}:
+            self.report(
+                {'ERROR'},
+                "The first in-memory runner supports static TLS platforms only.",
+            )
             return {'CANCELLED'}
-        helios_package_dir = os.fspath(next(iter(helios_spec.submodule_search_locations)))
-        environment_site_packages = os.path.dirname(helios_package_dir)
-        subprocess_env = os.environ.copy()
-        existing_python_path = subprocess_env.get("PYTHONPATH", "")
-        subprocess_env["PYTHONPATH"] = (
-            environment_site_packages
-            if not existing_python_path
-            else environment_site_packages + os.pathsep + existing_python_path
-        )
 
-        run_directory = absolute_blender_path(context.scene.helios_root, "//output")
-        log_path = os.path.splitext(script_path)[0] + ".log"
+        scanner_names = {
+            platform_object.get("scannerStgs_name", context.scene.scannerStgs_name)
+            for platform_object in platform_objects
+        }
+        platform_names = {
+            platform_object.get(
+                "helios_platform_type",
+                context.scene.helios_platform_type,
+            )
+            for platform_object in platform_objects
+        }
+        if len(scanner_names) != 1 or len(platform_names) != 1:
+            self.report(
+                {'ERROR'},
+                "All visible scan positions must use one scanner and platform type.",
+            )
+            return {'CANCELLED'}
+
+        for platform_object in platform_objects:
+            scanner_errors = helios_utils.validate_platform_scanner_settings(
+                platform_object,
+                context.scene.helios_root,
+            )
+            if scanner_errors:
+                self.report(
+                    {'ERROR'},
+                    f"{platform_object.name}: {'; '.join(scanner_errors)}",
+                )
+                return {'CANCELLED'}
+
         try:
-            _DIRECT_RUN_LOG_FILE = open(log_path, "w", encoding="utf-8")
-            _DIRECT_RUN_PROCESS = subprocess.Popen(
-                [
-                    bpy.app.binary_path,
-                    "--background",
-                    "--python-use-system-env",
-                    "--python-exit-code",
-                    "1",
-                    "--python",
-                    script_path,
-                ],
-                cwd=run_directory,
-                env=subprocess_env,
-                stdout=_DIRECT_RUN_LOG_FILE,
-                stderr=subprocess.STDOUT,
-                text=True,
-            )
-        except (OSError, ValueError) as exc:
-            if _DIRECT_RUN_LOG_FILE is not None:
-                _DIRECT_RUN_LOG_FILE.close()
-                _DIRECT_RUN_LOG_FILE = None
-            _DIRECT_RUN_PROCESS = None
-            self.report({'ERROR'}, f"Could not start HELIOS++: {exc}")
+            depsgraph = context.evaluated_depsgraph_get()
+            meshes = [
+                snapshot_blender_mesh(obj, depsgraph)
+                for obj in scene_objects
+            ]
+            legs = [
+                snapshot_tls_leg(platform_object, context.scene)
+                for platform_object in platform_objects
+            ]
+        except Exception as exc:
+            self.report({'ERROR'}, f"Could not prepare in-memory survey: {exc}")
             return {'CANCELLED'}
 
+        output_dir = absolute_blender_path(context.scene.helios_root, "//output")
+        os.makedirs(output_dir, exist_ok=True)
+        snapshot = helios_memory.SurveySnapshot(
+            scanner_name=next(iter(scanner_names)),
+            platform_name=next(iter(platform_names)),
+            meshes=meshes,
+            legs=legs,
+            output_dir=output_dir,
+            output_format=context.scene.format_dropdown,
+            verbosity=context.scene.verbosity_dropdown,
+        )
         update_direct_run_state(
             running=True,
             status="Running",
             error="",
-            result=run_directory,
-            script_path=script_path,
-            log_path=log_path,
+            result="",
+            script_path="",
+            log_path="",
             started_at=time.monotonic(),
             finished_at=0.0,
             cancel_requested=False,
         )
+        _DIRECT_RUN_THREAD = threading.Thread(
+            target=run_helios_memory_worker,
+            args=(snapshot,),
+            name="HELIOSInMemoryRun",
+            daemon=True,
+        )
+        _DIRECT_RUN_THREAD.start()
 
         if not bpy.app.timers.is_registered(direct_run_redraw_timer):
             bpy.app.timers.register(direct_run_redraw_timer, first_interval=0.1)
@@ -2037,7 +2233,7 @@ class RunHeliosDirectOperator(bpy.types.Operator):
 
 
 class CancelHeliosDirectOperator(bpy.types.Operator):
-    """Stop the active background HELIOS process."""
+    """Cancellation is unavailable for the in-process runner."""
 
     bl_idname = "wm.cancel_helios_direct"
     bl_label = "Cancel HELIOS++"
@@ -2045,13 +2241,8 @@ class CancelHeliosDirectOperator(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return bool(get_direct_run_state()["running"] and _DIRECT_RUN_PROCESS is not None)
+        cls.poll_message_set("In-process HELIOS runs cannot currently be cancelled.")
+        return False
 
     def execute(self, context):
-        process = _DIRECT_RUN_PROCESS
-        if process is None or process.poll() is not None:
-            return {'CANCELLED'}
-        process.terminate()
-        update_direct_run_state(status="Cancelling", cancel_requested=True)
-        self.report({'INFO'}, "Stopping HELIOS++ simulation.")
-        return {'FINISHED'}
+        return {'CANCELLED'}

@@ -14,7 +14,7 @@ from mathutils import Matrix, Vector
 try:
     from helios.platforms import PLATFORM_REGISTRY
     from helios.scanner import SCANNER_REGISTRY
-    from helios.scanner import ScannerSettings
+    from helios.scanner import ScannerSettings, scanner_from_name
     from helios.scene import Material as HeliosMaterial
     from helios.settings import LogVerbosity, OutputFormat
     from helios.validation import validate_xml_file
@@ -23,6 +23,7 @@ except ImportError as exc:
     SCANNER_REGISTRY = {}
     HELIOS_IMPORT_ERROR = str(exc)
     ScannerSettings = None
+    scanner_from_name = None
     HeliosMaterial = None
     LogVerbosity = None
     OutputFormat = None
@@ -931,58 +932,123 @@ def get_scanner_xml_fov_overrides(scene, scanner_key=None):
     return overrides
 
 
+def _helios_number(owner, attribute, default=0.0):
+    """Read a finite numeric value from a HELIOS Python binding object."""
+    try:
+        value = float(getattr(owner, attribute))
+    except (AttributeError, TypeError, ValueError, OverflowError, RuntimeError):
+        return default
+    return value if math.isfinite(value) else default
+
+
+def _scanner_channel_vertical_angles(scanner):
+    """Read multichannel emitter elevations from an installed HELIOS scanner."""
+    angles = []
+    device_count = max(int(_helios_number(scanner, "num_devices", 0)), 0)
+    for device_index in range(device_count):
+        try:
+            attitude = scanner.get_head_relative_emitter_attitude(device_index)
+            axis = attitude.axis
+            axis_x = float(axis[0])
+            angle = math.degrees(float(attitude.angle))
+        except (AttributeError, IndexError, TypeError, ValueError, RuntimeError):
+            continue
+
+        if math.isfinite(axis_x) and math.isfinite(angle):
+            angles.append(math.copysign(angle, axis_x))
+
+    return sorted(set(angles))
+
+
+def get_installed_scanner_defaults(scanner_key):
+    """Return Blender-ready defaults loaded through the installed HELIOS API."""
+    if scanner_from_name is None:
+        return None
+
+    try:
+        scanner_model = scanner_from_name(scanner_key)
+        scanner = scanner_model._cpp_object
+        scanner_head = scanner.scanner_head
+        beam_deflector = scanner.beam_deflector
+        current_settings = scanner.retrieve_current_settings()
+    except (AttributeError, KeyError, TypeError, ValueError, RuntimeError):
+        return None
+
+    pulse_frequency = int(_helios_number(scanner, "pulse_freq_hz", 0))
+    if pulse_frequency <= 0:
+        try:
+            pulse_frequency = int(next(iter(scanner.supported_pulse_freqs_hz)))
+        except (AttributeError, StopIteration, TypeError, ValueError):
+            pulse_frequency = 0
+
+    head_rotation = _helios_number(scanner_head, "rotate_per_sec_max")
+    if head_rotation <= 0.0:
+        head_rotation = _helios_number(scanner_head, "rotate_per_sec")
+
+    scan_frequency = _helios_number(beam_deflector, "scan_freq_max")
+    if scan_frequency <= 0.0:
+        scan_frequency = _helios_number(beam_deflector, "scan_freq")
+
+    scan_angle = _helios_number(beam_deflector, "scan_angle_effective_max")
+    if scan_angle <= 0.0:
+        scan_angle = _helios_number(beam_deflector, "scan_angle_max")
+    if scan_angle <= 0.0:
+        scan_angle = _helios_number(beam_deflector, "scan_angle")
+
+    head_rotation = math.degrees(head_rotation)
+    scan_angle = math.degrees(scan_angle)
+    vertical_angles = _scanner_channel_vertical_angles(scanner)
+    if len(vertical_angles) >= 2:
+        min_vertical_angle = min(vertical_angles)
+        max_vertical_angle = max(vertical_angles)
+        scan_angle = max(abs(angle) for angle in vertical_angles)
+    else:
+        min_vertical_angle = -scan_angle
+        max_vertical_angle = scan_angle
+
+    optics_type = str(getattr(beam_deflector, "optics_type", "")).upper()
+    rotation_start_angle = math.degrees(
+        _helios_number(current_settings, "rotation_start_angle")
+    )
+    rotation_stop_angle = math.degrees(
+        _helios_number(current_settings, "rotation_stop_angle")
+    )
+
+    if optics_type in {"CONIC", "RISLEY"}:
+        rotation_stop_angle = rotation_start_angle
+        min_vertical_angle = 0.0
+        max_vertical_angle = 0.0
+    elif head_rotation > 0.0:
+        rotation_start_angle = 0.0
+        rotation_stop_angle = 360.0
+
+    return {
+        "scannerStgs_pulse_freq": pulse_frequency,
+        "scannerStgs_beam_divergence_angle": _helios_number(scanner, "beam_divergence"),
+        "scannerStgs_head_rotation": head_rotation,
+        "scannerStgs_scan_freq": scan_frequency,
+        "scannerStgs_scan_angle": scan_angle,
+        "scannerStgs_min_vertical_angle": min_vertical_angle,
+        "scannerStgs_max_vertical_angle": max_vertical_angle,
+        "scannerStgs_rotation_start_angle": rotation_start_angle,
+        "scannerStgs_rotation_stop_angle": rotation_stop_angle,
+        "scannerStgs_vertical_res": math.degrees(
+            _helios_number(current_settings, "vertical_resolution")
+        ),
+        "scannerStgs_horizontal_res": math.degrees(
+            _helios_number(current_settings, "horizontal_resolution")
+        ),
+    }
+
+
 def apply_scanner_profile_to_scene(scene, scanner_key):
-    """Populate scanner settings from the selected predefined scanner XML."""
-    scanner = get_scanner_definition(scene.helios_root, scanner_key)
-    if scanner is None:
+    """Populate scanner fields from HELIOS while preserving survey settings."""
+    scanner_defaults = get_installed_scanner_defaults(scanner_key)
+    if scanner_defaults is None:
         return False
 
-    fixed_cone_half_angle = get_fixed_cone_half_angle(scene, scanner_key)
-    pulse_freqs = parse_scanner_number_list(scanner.get("pulseFreqs_Hz"))
-    if pulse_freqs:
-        scene.scannerStgs_pulse_freq = int(pulse_freqs[-1])  # Takes the highest defined frequency
-
-    if scanner.get("beamDivergence_rad"):
-        scene.scannerStgs_beam_divergence_angle = float(scanner.get("beamDivergence_rad"))
-
-    if scanner.get("headRotatePerSecMax_deg"):
-        scene.scannerStgs_head_rotation = float(scanner.get("headRotatePerSecMax_deg"))
-
-    if scanner.get("scanFreqMax_Hz"):
-        scene.scannerStgs_scan_freq = float(scanner.get("scanFreqMax_Hz"))
-
-    if scanner.get("scanAngleEffectiveMax_deg") or scanner.get("scanAngleMax_deg"):
-        scan_angle = float(
-            scanner.get("scanAngleEffectiveMax_deg") or scanner.get("scanAngleMax_deg")
-        )
-        scene.scannerStgs_scan_angle = scan_angle
-        scene.scannerStgs_min_vertical_angle = -scan_angle
-        scene.scannerStgs_max_vertical_angle = scan_angle
-
-    if fixed_cone_half_angle is None and scanner.get("angle1_deg") and scanner.get("angle2_deg"):
-        angle1 = float(scanner.get("angle1_deg"))
-        angle2 = float(scanner.get("angle2_deg"))
-        scene.scannerStgs_min_vertical_angle = min(angle1, angle2)
-        scene.scannerStgs_max_vertical_angle = max(angle1, angle2)
-        scene.scannerStgs_scan_angle = max(abs(angle1), abs(angle2))
-
-    fov_overrides = get_scanner_xml_fov_overrides(scene, scanner_key)
-    if "vertical_angles" in fov_overrides:
-        scene.scannerStgs_min_vertical_angle = fov_overrides["min_vertical_angle"]
-        scene.scannerStgs_max_vertical_angle = fov_overrides["max_vertical_angle"]
-        scene.scannerStgs_scan_angle = max(
-            abs(angle) for angle in fov_overrides["vertical_angles"]
-        )
-    if "rotation_start_angle" in fov_overrides:
-        scene.scannerStgs_rotation_start_angle = fov_overrides["rotation_start_angle"]
-        scene.scannerStgs_rotation_stop_angle = fov_overrides["rotation_stop_angle"]
-
-    if fixed_cone_half_angle is not None:
-        scene.scannerStgs_rotation_stop_angle = scene.scannerStgs_rotation_start_angle
-        scene.scannerStgs_min_vertical_angle = 0.0
-        scene.scannerStgs_max_vertical_angle = 0.0
-        scene.scannerStgs_scan_angle = fixed_cone_half_angle
-        scene.scannerStgs_max_duration = 2.0
+    for property_name, value in scanner_defaults.items():
+        setattr(scene, property_name, value)
 
     return True
 

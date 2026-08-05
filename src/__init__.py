@@ -64,13 +64,20 @@ def update_scanner_info(scene):
 
 
 def update_scanner_profile(self, context):
+    global _syncing_platform_to_scene
+
     scene = context.scene
     if platform_sync_suppressed():
         update_scanner_info(scene)
         return
 
     update_scanner_info(scene)
-    apply_scanner_profile_to_scene(scene, scene.scannerStgs_name)
+    _syncing_platform_to_scene = True
+    try:
+        apply_scanner_profile_to_scene(scene, scene.scannerStgs_name)
+    finally:
+        _syncing_platform_to_scene = False
+
     safe_set_enum_property(
         scene,
         "scannerStgs_pulse_freq_choice",
@@ -438,12 +445,12 @@ def addon_classes():
         CancelHeliosDirectOperator,
         HELIOSPanel,
         HELIOS_Scene_SubPanel,
-        HELIOS_Scanner_SubPanel,
         HELIOS_Platform_SubPanel,
-        HELIOS_Material_SubPanel,
+        HELIOS_Scanner_SubPanel,
         HELIOS_Survey_SubPanel,
         HELIOS_ExportScript_SubPanel,
         HELIOS_Scanner_Advanced_SubPanel,
+        HELIOS_Material_SubPanel,
     )
 
 
@@ -536,7 +543,7 @@ def register():
     scene.scannerStgs_head_rotation = FloatProperty(name="Head Rotation", default=get_scanner_setting_default("head_rotation", 0.1), update=update_scanner_settings, description="Speed of scanner head rotation in degrees per second. Can be positive for counterclockwise rotation or negative for clockwise rotation. If this setting is a negative value, make sure that 'Rotation Start Angle' is larger than 'Rotation Stop Angle'.")
     scene.scannerStgs_rotation_start_angle = FloatProperty(name="Rotation Start Angle", default=get_scanner_setting_default("rotation_start_angle", 0.0), update=update_scanner_settings, description="Angles to start and stop scanner head rotation to define the horizontal FOV. The angle is counted *counter-clockwise from the positive y-Axis (= 0°). In contrast to a geodetic interpretation, we consider the y-Axis to be pointing North when working with georeferenced scene data, i.e., GeoTiff Inputs. Angles are assumed mathematically positive, i.e. going counter-clockwise, which is contrary to an azimuth value.")
     scene.scannerStgs_rotation_stop_angle = FloatProperty(name="Rotation Stop Angle", default=360.0, update=update_scanner_settings, description="Angles to start and stop scanner head rotation to define the horizontal FOV. The angle is counted *counter-clockwise from the positive y-Axis (= 0°). In contrast to a geodetic interpretation, we consider the y-Axis to be pointing North when working with georeferenced scene data, i.e., GeoTiff Inputs. Angles are assumed mathematically positive, i.e. going counter-clockwise, which is contrary to an azimuth value.")
-    scene.scannerStgs_max_duration = FloatProperty(name="Duration of a scan", default=2.0, min=0.01, update=update_scanner_settings, description="Maximum duration of each static scan in seconds.")
+    scene.scannerStgs_max_duration = FloatProperty(name="Max scan duration", default=0.00, min=0.00, update=update_scanner_settings, description="Maximum duration of each scan in seconds. A value of 0 disables the duration limit.")
     scene.scannerStgs_pulse_freq = IntProperty(name="Pulse Frequency", default=get_scanner_setting_default("pulse_frequency", 300000), update=update_scanner_settings, description="Pulse repetition frequency: number of laser pulses per second")
     scene.scannerStgs_scan_angle = FloatProperty(name="Half Scan Angle", default=get_scanner_setting_default("scan_angle", 0.0), update=update_scanner_settings, description="(Vertical) half scan angle in degrees. A Scan Angle of 30 corresponds to ± 30° (60° swath)")
     scene.scannerStgs_min_vertical_angle = FloatProperty(name="Min Vertical Angle", default=-40, min=-90, max=90, update=update_scanner_settings, description="Independent minimum and maximum vertical scan angle. Can be positive or negative. Scan Angle=30 would correspond to 'Min Vertical Angle'=-30 and 'Max Vertical Angle' = 30")

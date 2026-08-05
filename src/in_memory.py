@@ -1,0 +1,220 @@
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+
+@dataclass
+class MaterialSnapshot:
+    name: str
+    triangle_indices: np.ndarray
+    diffuse_components: tuple
+    specular_components: tuple
+    settings: dict = field(default_factory=dict)
+
+
+@dataclass
+class MeshSnapshot:
+    name: str
+    vertices: np.ndarray
+    triangles: np.ndarray
+    materials: list = field(default_factory=list)
+
+
+@dataclass
+class LegSnapshot:
+    name: str
+    position: tuple
+    optics_type: str
+    advanced_enabled: bool
+    max_duration: float
+    head_rotation: float
+    rotation_start_angle: float
+    rotation_stop_angle: float
+    pulse_frequency: int
+    scan_angle: float
+    min_vertical_angle: float
+    max_vertical_angle: float
+    scan_frequency: float
+    vertical_resolution: float
+    horizontal_resolution: float
+    beam_divergence_angle: float
+
+
+@dataclass
+class SurveySnapshot:
+    scanner_name: str
+    platform_name: str
+    meshes: list
+    legs: list
+    output_dir: str
+    output_format: str
+    verbosity: str
+
+
+@dataclass
+class RunResult:
+    output_dir: Path
+    point_clouds: tuple
+
+
+def _scene_part_from_buffers(mesh_snapshot):
+    try:
+        import _helios
+        from helios.scene import ScenePart
+    except ImportError as exc:
+        raise RuntimeError(f"HELIOS runtime unavailable: {exc}") from exc
+
+    buffer_bridge = getattr(_helios, "read_open3d_mesh_scene_part", None)
+    if buffer_bridge is None:
+        raise RuntimeError(
+            "This HELIOS build does not expose the in-memory triangle-mesh bridge."
+        )
+
+    vertices = np.ascontiguousarray(mesh_snapshot.vertices, dtype=np.float64)
+    triangles = np.ascontiguousarray(mesh_snapshot.triangles, dtype=np.int32)
+    cpp_part = buffer_bridge(
+        vertices,
+        triangles,
+        None,
+        None,
+        None,
+        None,
+        "z",
+    )
+    return ScenePart._from_cpp(cpp_part)
+
+
+def _helios_material(material_snapshot):
+    from helios.scene import Material
+
+    settings = material_snapshot.settings
+    parameters = {
+        "name": material_snapshot.name,
+        "diffuse_components": np.asarray(
+            material_snapshot.diffuse_components,
+            dtype=np.float64,
+        ),
+        "specular_components": np.asarray(
+            material_snapshot.specular_components,
+            dtype=np.float64,
+        ),
+    }
+    if "helios_reflectance" in settings:
+        parameters["reflectance"] = float(settings["helios_reflectance"])
+    if "helios_classification" in settings:
+        parameters["classification"] = int(settings["helios_classification"])
+    spectra = settings.get("helios_spectra", "")
+    if spectra and spectra.upper() != "NONE":
+        parameters["spectra"] = spectra
+    if "helios_isGround" in settings:
+        parameters["is_ground"] = str(settings["helios_isGround"]).lower() == "true"
+    return Material(**parameters)
+
+
+def _build_scene(mesh_snapshots):
+    import helios
+
+    scene_parts = []
+    for mesh_snapshot in mesh_snapshots:
+        scene_part = _scene_part_from_buffers(mesh_snapshot)
+        triangle_count = len(mesh_snapshot.triangles)
+        for material_snapshot in mesh_snapshot.materials:
+            material = _helios_material(material_snapshot)
+            indices = np.asarray(
+                material_snapshot.triangle_indices,
+                dtype=np.int64,
+            ).tolist()
+            if len(indices) == triangle_count:
+                scene_part.update_material(material)
+            elif indices:
+                scene_part.update_material(material, indices=indices)
+        scene_parts.append(scene_part)
+
+    return helios.StaticScene(scene_parts=scene_parts)
+
+
+def _build_scanner_settings(leg):
+    import helios
+
+    parameters = {
+        "trajectory_time_interval": 0.0 * helios.units.s,
+    }
+    if leg.advanced_enabled:
+        parameters["pulse_frequency"] = leg.pulse_frequency * helios.units.Hz
+        parameters["scan_angle"] = leg.scan_angle * helios.units.deg
+        if leg.vertical_resolution != 0.0:
+            parameters["vertical_resolution"] = (
+                leg.vertical_resolution * helios.units.deg
+            )
+        else:
+            parameters["scan_frequency"] = leg.scan_frequency * helios.units.Hz
+
+        if leg.horizontal_resolution != 0.0:
+            parameters["horizontal_resolution"] = (
+                leg.horizontal_resolution * helios.units.deg
+            )
+        else:
+            parameters["head_rotation"] = (
+                leg.head_rotation * helios.units.deg / helios.units.s
+            )
+    elif leg.optics_type != "risley":
+        parameters["head_rotation"] = (
+            leg.head_rotation * helios.units.deg / helios.units.s
+        )
+
+    parameters.update(
+        rotation_start_angle=leg.rotation_start_angle * helios.units.deg,
+        rotation_stop_angle=leg.rotation_stop_angle * helios.units.deg,
+        min_vertical_angle=leg.min_vertical_angle * helios.units.deg,
+        max_vertical_angle=leg.max_vertical_angle * helios.units.deg,
+    )
+    if leg.advanced_enabled:
+        parameters["beam_divergence_angle"] = (
+            leg.beam_divergence_angle * helios.units.rad
+        )
+
+    return helios.ScannerSettings(**parameters)
+
+
+def run_survey(snapshot):
+    import helios
+
+    if snapshot.output_format not in {"LAS", "LAZ", "XYZ"}:
+        raise ValueError("In-memory runs require LAS, LAZ, or XYZ point-cloud output.")
+
+    scene = _build_scene(snapshot.meshes)
+    scanner = helios.scanner_from_name(snapshot.scanner_name)
+    platform = helios.platform_from_name(snapshot.platform_name)
+    survey = helios.Survey(scanner=scanner, platform=platform, scene=scene)
+
+    for leg in snapshot.legs:
+        scanner_settings = _build_scanner_settings(leg)
+        leg_parameters = {
+            "scanner_settings": scanner_settings,
+            "x": leg.position[0],
+            "y": leg.position[1],
+            "z": leg.position[2],
+        }
+        if leg.max_duration > 0.0:
+            leg_parameters["max_duration"] = leg.max_duration * helios.units.s
+        survey.add_leg(**leg_parameters)
+
+    output_dir = Path(snapshot.output_dir)
+    result_dir = Path(
+        survey.run(
+            format=helios.OutputFormat[snapshot.output_format],
+            output_dir=output_dir,
+            verbosity=helios.LogVerbosity[snapshot.verbosity],
+            progressbar=helios.ProgressBarStrategy.NONE,
+            log_file=False,
+            write_waveform=False,
+            write_pulse=False,
+            live=False,
+        )
+    )
+    suffix = f".{snapshot.output_format.lower()}"
+    point_clouds = tuple(
+        sorted(path for path in result_dir.iterdir() if path.suffix.lower() == suffix)
+    )
+    return RunResult(output_dir=result_dir, point_clouds=point_clouds)

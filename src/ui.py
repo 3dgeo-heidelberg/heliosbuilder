@@ -92,6 +92,7 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
     bl_parent_id = "VIEW3D_PT_HELIOS"    # This creates the arrow link
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
+    bl_options = {'DEFAULT_CLOSED'}     # The arrow starts closed
 
     def draw(self, context):
         sync_active_platform_for_panel_draw(context)
@@ -111,6 +112,8 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
             "scannerFov_preview_range",
         ):
             return
+
+        layout.enabled = active_platform_for_panel_draw(context) is not None
 
         col = layout.column(align=True)
         col.prop(scene, "scannerStgs_name", text="Profile")
@@ -244,7 +247,7 @@ class HELIOS_Platform_SubPanel(bpy.types.Panel):
             op_file.source = "WAYPOINTS_FILE"
 
 class HELIOS_Material_SubPanel(bpy.types.Panel):
-    bl_label = "Material Properties"
+    bl_label = "Advanced Material Properties"
     bl_idname = "VIEW3D_PT_HELIOS_Material"
     bl_parent_id = "VIEW3D_PT_HELIOS"
     bl_space_type = 'VIEW_3D'
@@ -362,6 +365,7 @@ class HELIOS_Scanner_Advanced_SubPanel(bpy.types.Panel):
     bl_options = {'DEFAULT_CLOSED'}
 
     def draw(self, context):
+        sync_active_platform_for_panel_draw(context)
         layout = self.layout
         scene = context.scene
 
@@ -381,6 +385,8 @@ class HELIOS_Scanner_Advanced_SubPanel(bpy.types.Panel):
             "scannerStgs_beam_divergence_angle",
         ):
             return
+
+        layout.enabled = active_platform_for_panel_draw(context) is not None
 
         if scene.scannerStgs_name == "":
             layout.label(text="")
@@ -476,11 +482,6 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
             elapsed = max(0.0, time.monotonic() - state["started_at"])
             status_row = layout.row(align=True)
             status_row.label(text=f"{state['status']}: {elapsed:.1f} s", icon='TIME')
-            status_row.operator(
-                CancelHeliosDirectOperator.bl_idname,
-                text="Cancel",
-                icon='CANCEL',
-            )
         elif state["status"] == "Completed":
             layout.label(text="Simulation completed", icon='CHECKMARK')
             if state["result"]:

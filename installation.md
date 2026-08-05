@@ -45,8 +45,7 @@ blender --command extension build --source-dir src --output-dir addon
 **Launch blender**
 
 ```bash
-VENV_SITE="$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
-PYTHONPATH="$VENV_SITE" blender --python-use-system-env
+VENV_SITE="$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" PYTHONPATH="$VENV_SITE" blender --python-use-system-env
 ```
 
 **Optional: test if Blender can use HELIOS++.**
