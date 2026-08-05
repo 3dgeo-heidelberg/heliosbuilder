@@ -136,6 +136,57 @@ def scanner_advanced_settings_enabled(platform_object):
     return bool(platform_object.get("scannerStgs_advanced_enabled", True))
 
 
+def write_scanner_head_rotation(script_file, head_rotation, comment="deg/s"):
+    comment_suffix = f"    # {comment}" if comment else ""
+    script_file.write(
+        "    head_rotation={:.3f} * helios.units.deg / helios.units.s,{}\n".format(
+            float(head_rotation),
+            comment_suffix,
+        )
+    )
+
+
+def scanner_max_duration(platform_object, scene):
+    max_duration = float(
+        platform_object.get("scannerStgs_max_duration", 0.0) or 0.0
+    )
+    if max_duration <= 0.0:
+        max_duration = max(float(scene.scannerStgs_max_duration), 2.0)
+    return max_duration
+
+
+def scanner_rotation_interval(platform_object, full_revolution_if_equal=False):
+    rotation_start = float(platform_object["scannerStgs_rotation_start_angle"])
+    rotation_stop = float(platform_object["scannerStgs_rotation_stop_angle"])
+
+    if full_revolution_if_equal and math.isclose(
+        rotation_stop,
+        rotation_start,
+        abs_tol=1e-9,
+    ):
+        configured_rotation = float(
+            platform_object.get("scannerStgs_head_rotation", 0.0) or 0.0
+        )
+        rotation_stop = rotation_start + (
+            -360.0 if configured_rotation < 0.0 else 360.0
+        )
+
+    return rotation_start, rotation_stop
+
+
+def scanner_head_rotation_for_duration(
+    platform_object,
+    max_duration,
+    full_revolution_if_equal=True,
+):
+    rotation_start, rotation_stop = scanner_rotation_interval(
+        platform_object,
+        full_revolution_if_equal=full_revolution_if_equal,
+    )
+
+    return (rotation_stop - rotation_start) / max_duration
+
+
 def scanner_settings_match(reference_platform, platform_object):
     basic_settings_match = all(
         reference_platform[key] == platform_object[key]
@@ -188,13 +239,21 @@ def ast_numeric_value(node):
         if value is None:
             return None
         return -value if isinstance(node.op, ast.USub) else value
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Mult, ast.Div)):
         left_value = ast_numeric_value(node.left)
         right_value = ast_numeric_value(node.right)
-        if left_value is not None and right_value is None:
-            return left_value
-        if right_value is not None and left_value is None:
-            return right_value
+        if isinstance(node.op, ast.Mult):
+            if left_value is not None and right_value is None:
+                return left_value
+            if right_value is not None and left_value is None:
+                return right_value
+            if left_value is not None and right_value is not None:
+                return left_value * right_value
+        else:
+            if left_value is not None and right_value is None:
+                return left_value
+            if left_value is not None and right_value not in (None, 0):
+                return left_value / right_value
     try:
         value = ast.literal_eval(node)
     except (TypeError, ValueError, SyntaxError):
@@ -1703,6 +1762,9 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                         advanced_settings_enabled = scanner_advanced_settings_enabled(platform_object)
                         platform_mode = platform_object.get("platform_mode", "TLS")
                         optics_type = platform_object.get("scanner_info_optics_type", "")
+                        head_rotation = None
+                        head_rotation_comment = "deg/s"
+                        horizontal_resolution = 0.0
                         script_file.write("scanner_settings = helios.ScannerSettings(\n")
                         if advanced_settings_enabled:
                             script_file.write("    pulse_frequency={},\n".format(platform_object["scannerStgs_pulse_freq"]))
@@ -1713,32 +1775,48 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                             else:
                                 script_file.write("    scan_frequency={},\n".format(platform_object["scannerStgs_scan_freq"]))
 
-                            if platform_object["scannerStgs_horizontal_res"] != 0:
-                                script_file.write("    horizontal_resolution={:.5f} * helios.units.deg,\n".format(platform_object["scannerStgs_horizontal_res"]))
-                            else:
-                                script_file.write("    head_rotation={:.3f},    # °/s\n".format(platform_object["scannerStgs_head_rotation"]))
-                        elif platform_mode == "TLS" and optics_type != "risley":
-                            scan_duration = float(
-                                platform_object.get("scannerStgs_max_duration", 0.0) or 0.0
+                            horizontal_resolution = float(
+                                platform_object.get("scannerStgs_horizontal_res", 0.0) or 0.0
                             )
-                            if scan_duration <= 0.0:
-                                scan_duration = max(float(scene.scannerStgs_max_duration), 2.0)
-                            rotation_start = float(platform_object["scannerStgs_rotation_start_angle"])
-                            rotation_stop = float(platform_object["scannerStgs_rotation_stop_angle"])
-                            derived_head_rotation = (
-                                rotation_stop - rotation_start
-                            ) / scan_duration
-                            if abs(derived_head_rotation) > 1e-9:
-                                script_file.write(
-                                    "    head_rotation={:.3f},    # °/s, derived from FOV and duration\n".format(
-                                        derived_head_rotation
-                                    )
-                                )
-                        
+                            if horizontal_resolution != 0:
+                                script_file.write("    horizontal_resolution={:.5f} * helios.units.deg,\n".format(horizontal_resolution))
+                            else:
+                                head_rotation = platform_object["scannerStgs_head_rotation"]
+                        elif platform_mode == "TLS" and optics_type != "risley":
+                            scan_duration = scanner_max_duration(platform_object, scene)
+                            head_rotation = scanner_head_rotation_for_duration(
+                                platform_object,
+                                scan_duration,
+                                full_revolution_if_equal=(optics_type == "rotating"),
+                            )
+                            head_rotation_comment = (
+                                "deg/s, derived from FOV and scannerStgs_max_duration"
+                            )
+
+                        if head_rotation is None and horizontal_resolution == 0.0:
+                            head_rotation = platform_object.get(
+                                "scannerStgs_head_rotation",
+                                scene.scannerStgs_head_rotation,
+                            )
+                        if head_rotation is not None:
+                            write_scanner_head_rotation(
+                                script_file,
+                                head_rotation,
+                                head_rotation_comment,
+                            )
+
                         # If it's not a Risley scanner
                         if "risley" != optics_type:
-                            script_file.write("    rotation_start_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_rotation_start_angle"]))
-                            script_file.write("    rotation_stop_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_rotation_stop_angle"]))
+                            rotation_start, rotation_stop = scanner_rotation_interval(
+                                platform_object,
+                                full_revolution_if_equal=(
+                                    not advanced_settings_enabled
+                                    and platform_mode == "TLS"
+                                    and optics_type == "rotating"
+                                ),
+                            )
+                            script_file.write("    rotation_start_angle={:.2f} * helios.units.deg,\n".format(rotation_start))
+                            script_file.write("    rotation_stop_angle={:.2f} * helios.units.deg,\n".format(rotation_stop))
                             if advanced_settings_enabled:
                                 script_file.write("    beam_divergence_angle={:.5f} * helios.units.rad,\n".format(platform_object["scannerStgs_beam_divergence_angle"]))
                             script_file.write("    min_vertical_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_min_vertical_angle"]))
@@ -1753,11 +1831,8 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                         script_file.write("    x={},\n".format(platform_object.location.x))
                         script_file.write("    y={},\n".format(platform_object.location.y))
                         script_file.write("    z={}".format(platform_object.location.z))
-                        max_duration = float(
-                            platform_object.get("scannerStgs_max_duration", 0.0) or 0.0
-                        )
-                        if max_duration <= 0.0:
-                            max_duration = max(float(scene.scannerStgs_max_duration), 2.0)
+                        max_duration = scanner_max_duration(platform_object, scene)
+                        if float(platform_object.get("scannerStgs_max_duration", 0.0) or 0.0) <= 0.0:
                             platform_object["scannerStgs_max_duration"] = max_duration
                         script_file.write(",\n    max_duration={:.2f} * helios.units.s".format(max_duration))
                         script_file.write("\n)\n\n")
