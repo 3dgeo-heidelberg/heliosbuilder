@@ -49,7 +49,7 @@ python -m pip install src/wheels/helios-3.0.0a3.dev80+ge93d784d1-cp313-cp313-man
 ./launch_blender.sh
 ```
 
-    - Drag & drop the addon in Blender (`HeliosBuilder.zip`)
+- Drag & drop the addon in Blender (`HeliosBuilder.zip`)
     
 
 The panel appears in the 3D Viewport Sidebar under the name "HELIOS++".
