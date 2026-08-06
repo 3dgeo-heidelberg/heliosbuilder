@@ -1,14 +1,19 @@
 # Installation
-**Check for your exact Blender version**
 
-```bash
- blender --background --python-expr "import sys; print(sys.version)"
-```
 > [!IMPORTANT]
 > The add-on runs on Blender 5
 
-**From the repository root, setup the environment for HELIOS++**
+**First check your Blender version**
+```bash
+ blender --background --python-expr "import sys; print(sys.version)"
+```
 
+**Automatic setup from the repository root**
+```bash
+./setup.sh
+```
+
+**Manual setup**
 > [!IMPORTANT]
 > For Blender 5.0 use `environment_311.yaml` (Python 3.11)
 
@@ -35,17 +40,9 @@ conda activate blender-helios
 pip install src/wheels/helios-3.0.0a3.dev80+ge93d784d1-cp313-cp313-manylinux_2_28_x86_64.whl
 ```
 
-**Build the extention**
-
+**Launch Blender**
 ```bash
-mkdir addon
-blender --command extension build --source-dir src --output-dir addon
-```
-
-**Launch blender**
-
-```bash
-VENV_SITE="$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" PYTHONPATH="$VENV_SITE" blender --python-use-system-env
+./launch_blender.sh
 ```
 
 **Optional: test if Blender can use HELIOS++.**
@@ -55,4 +52,12 @@ import sys
 import helios
 print(sys.version)
 print(helios.__file__)
+```
+
+
+
+**Optional: build the extension from source**
+```bash
+mkdir -p addon
+blender --command extension build --source-dir src --output-dir addon
 ```

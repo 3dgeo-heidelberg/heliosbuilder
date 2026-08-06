@@ -5,31 +5,61 @@
 
 In a compact Blender add-on, create your own scene and generate survey scripts compatible with the [HELIOS++](https://github.com/3dgeo-heidelberg/helios) API.
 
-## 💻 Installation of HeliosForBlender
-1. Clone the repository
-```bash
-git clone https://github.com/wialb/HeliosExtensionSuite.git
-cd HeliosExtensionSuite
-```
-2. Build the self-contained Blender Extension with Blender 4.2 or newer
-```bash
-blender --command extension build --source-dir src --output-dir dist
-```
-3. Install and enable the extension:
-    - In Blender, Edit → Preferences → Get Extensions → top-right menu → Install from Disk...
-    - Select the extension `.zip` created in `dist/`
-4. The panel will appear in the 3D Viewport Sidebar under the name "HELIOS++"      
-    - Press `n` in the Blender 3D Viewport to toggle the sidebar.
+## 💻 Installation
 
-HELIOS++ and its Python dependencies must be installed in a Python environment compatible with Blender. Launch Blender with `--python-use-system-env` and expose that environment through `PYTHONPATH`.
+Requires Linux x86-64, Blender 5, and conda.
+
+1. Clone the repository:
+```bash
+git clone https://github.com/wialb/HeliosBuilder.git
+cd HeliosBuilder
+```
+
+2. Set up the conda environment and HELIOS++:
+```bash
+./setup.sh
+```
+
+<details>
+<summary>Manual conda setup</summary>
+
+Use only the commands matching Blender's Python version.
+
+**Blender 5.0 / Python 3.11**
+
+```bash
+conda env create -f src/wheels/environment_311.yaml
+conda activate blender-helios
+python -m pip install src/wheels/helios-3.0.0a3.dev80+ge93d784d1-cp311-cp311-manylinux_2_28_x86_64.whl
+```
+
+**Blender 5.1/5.2 / Python 3.13**
+
+```bash
+conda env create -f src/wheels/environment_313.yaml
+conda activate blender-helios
+python -m pip install src/wheels/helios-3.0.0a3.dev80+ge93d784d1-cp313-cp313-manylinux_2_28_x86_64.whl
+```
+
+</details>
+
+
+3. Launch Blender:
+```bash
+./launch_blender.sh
+```
+    - Drag & drop the extension (`.zip`)
+    
+
+The panel appears in the 3D Viewport Sidebar under the name "HELIOS++".
+    - Press `n` in the Blender 3D Viewport to toggle the sidebar.
 
 ## 🗂️ Compatibility & Requirements
 
 **OS:** ![Linux](https://img.shields.io/badge/Linux_x86--64-FCC624?logo=linux&logoColor=black)
 
 **Blender versions:**
-![Blender 4.2+](https://img.shields.io/badge/Blender-4.2%2B-orange?logo=blender&logoColor=white)
-![Blender 5.0](https://img.shields.io/badge/Blender-5.0-orange?logo=blender&logoColor=white)
+![Blender 5](https://img.shields.io/badge/Blender-5.0--5.2-orange?logo=blender&logoColor=white)
 
 ![HELIOS++ API](https://img.shields.io/badge/HELIOS++_API-3.0_alpha-red)
 
@@ -50,9 +80,9 @@ HELIOS++ and its Python dependencies must be installed in a Python environment c
     - To change the parameters of a scanner, select its platform in the scene modify the scanner settings.
 6. In the survey section, choose:
     - `Create` to save a standalone HELIOS++ API script in the selected output directory.
-    - `Run` to create the script and execute it in a background Blender process using HELIOS from the active Python environment. Progress and cancellation remain available in the panel; results are written to the selected output directory and the run log is saved beside the generated script.
+    - `Run` to execute a static TLS survey directly in Blender and write the point cloud.
 
-Direct background execution currently supports LAS, LAZ and XYZ output. Disable the HELIOS++ live viewer before running directly; NPY, LASPY and the live viewer remain available through a created standalone script.
+Direct execution supports LAS, LAZ and XYZ output. NPY, LASPY and the live viewer remain available through a created standalone script.
 
 ## 📜 License
 - TODO
