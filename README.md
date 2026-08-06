@@ -15,13 +15,13 @@ git clone https://github.com/wialb/HeliosBuilder.git
 cd HeliosBuilder
 ```
 
-2. Set up the conda environment and HELIOS++:
+2. Set up the conda environment and HELIOS++ automatically:
 ```bash
 ./setup.sh
 ```
 
 <details>
-<summary>Manual conda setup</summary>
+<summary>... Or manually</summary>
 
 Use only the commands matching Blender's Python version.
 
@@ -48,7 +48,8 @@ python -m pip install src/wheels/helios-3.0.0a3.dev80+ge93d784d1-cp313-cp313-man
 ```bash
 ./launch_blender.sh
 ```
-    - Drag & drop the extension (`.zip`)
+
+    - Drag & drop the addon in Blender (`HeliosBuilder.zip`)
     
 
 The panel appears in the 3D Viewport Sidebar under the name "HELIOS++".
@@ -56,12 +57,10 @@ The panel appears in the 3D Viewport Sidebar under the name "HELIOS++".
 
 ## 🗂️ Compatibility & Requirements
 
-**OS:** ![Linux](https://img.shields.io/badge/Linux_x86--64-FCC624?logo=linux&logoColor=black)
+**OS:** ![Linux](https://img.shields.io/badge/Linux-FCC624?logo=linux&logoColor=black) ![Windows](https://img.shields.io/badge/Windows-blue?logo=windows&logoColor=white)
 
 **Blender versions:**
 ![Blender 5](https://img.shields.io/badge/Blender-5.0--5.2-orange?logo=blender&logoColor=white)
-
-![HELIOS++ API](https://img.shields.io/badge/HELIOS++_API-3.0_alpha-red)
 
 ## 👥 UI Overview
 - `HELIOS++` main panel: configurable output directory and access to subpanels.

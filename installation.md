@@ -59,5 +59,5 @@ print(helios.__file__)
 **Optional: build the extension from source**
 ```bash
 mkdir -p addon
-blender --command extension build --source-dir src --output-dir addon
+blender --command extension build --source-dir src --output-filepath addon/HeliosBuilder.zip
 ```

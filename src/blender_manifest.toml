@@ -1,13 +1,13 @@
 schema_version = "1.0.0"
 
-id = "helios_for_blender"
-version = "0.0.9"
+id = "HeliosBuilder"
+version = "0.0.1"
 name = "HELIOS++ for Blender"
 tagline = "Compose and run HELIOS++ laser-scanning surveys"
 maintainer = "William Albert"
 type = "add-on"
 
-blender_version_min = "4.2.0"
+blender_version_min = "5.0.0"
 platforms = ["linux-x64"]
 
 license = [
