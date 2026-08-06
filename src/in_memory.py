@@ -25,6 +25,7 @@ class MeshSnapshot:
 class LegSnapshot:
     name: str
     position: tuple
+    platform_mode: str
     optics_type: str
     advanced_enabled: bool
     max_duration: float
@@ -177,21 +178,20 @@ def _build_scanner_settings(leg):
     return helios.ScannerSettings(**parameters)
 
 
-def run_survey(snapshot):
+def _build_survey(scanner_name, platform_name, legs, scene=None):
     import helios
 
-    if snapshot.output_format not in {"LAS", "LAZ", "XYZ"}:
-        raise ValueError("In-memory runs require LAS, LAZ, or XYZ point-cloud output.")
+    if scene is None:
+        scene = helios.StaticScene()
 
-    scene = _build_scene(snapshot.meshes)
-    scanner = helios.scanner_from_name(snapshot.scanner_name)
-    platform = helios.platform_from_name(snapshot.platform_name)
-    survey = helios.Survey(scanner=scanner, platform=platform, scene=scene)
-
-    for leg in snapshot.legs:
-        scanner_settings = _build_scanner_settings(leg)
+    survey = helios.Survey(
+        scanner=helios.scanner_from_name(scanner_name),
+        platform=helios.platform_from_name(platform_name),
+        scene=scene,
+    )
+    for leg in legs:
         leg_parameters = {
-            "scanner_settings": scanner_settings,
+            "scanner_settings": _build_scanner_settings(leg),
             "x": leg.position[0],
             "y": leg.position[1],
             "z": leg.position[2],
@@ -199,6 +199,44 @@ def run_survey(snapshot):
         if leg.max_duration > 0.0:
             leg_parameters["max_duration"] = leg.max_duration * helios.units.s
         survey.add_leg(**leg_parameters)
+
+    return survey
+
+
+def validate_survey_configuration(scanner_name, platform_name, legs):
+    """Run HELIOS's preflight checks without finalizing or running a scene."""
+    from helios.utils import check_integrate_survey_and_legs
+
+    survey = _build_survey(scanner_name, platform_name, legs)
+    check_integrate_survey_and_legs(survey)
+
+    # HELIOS currently checks this only when SurveyPlayback starts.
+    for source_leg, survey_leg in zip(legs, survey.legs):
+        settings = survey_leg.scanner_settings
+        if (
+            source_leg.platform_mode == "TLS"
+            and float(settings.max_duration) <= 0.0
+            and abs(float(settings.head_rotation)) <= 1e-12
+        ):
+            raise RuntimeError(
+                f"{source_leg.name}: No platform movement, scanner head rotation "
+                "or maximum duration set. Simulation would run indefinitely."
+            )
+
+
+def run_survey(snapshot):
+    import helios
+
+    if snapshot.output_format not in {"LAS", "LAZ", "XYZ"}:
+        raise ValueError("In-memory runs require LAS, LAZ, or XYZ point-cloud output.")
+
+    scene = _build_scene(snapshot.meshes)
+    survey = _build_survey(
+        snapshot.scanner_name,
+        snapshot.platform_name,
+        snapshot.legs,
+        scene=scene,
+    )
 
     output_dir = Path(snapshot.output_dir)
     result_dir = Path(

@@ -1590,8 +1590,12 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
         scene = context.scene
         helios_root = absolute_blender_path(context.scene.helios_root, "//output")
 
-        # Check if path exists
-        os.makedirs(helios_root, exist_ok=True)
+        if helios_utils.HELIOS_IMPORT_ERROR:
+            self.report(
+                {'ERROR'},
+                f"HELIOS runtime unavailable: {helios_utils.HELIOS_IMPORT_ERROR}",
+            )
+            return {'CANCELLED'}
 
         # Check if user selected objects for the scene
         selected_objs = selected_scene_meshes(context)
@@ -1606,18 +1610,12 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
         platform_objects = [
             obj for obj in context.view_layer.objects
             if "platform_" in obj.name.lower()
+            and obj.visible_get()
             and not helios_utils.is_scanner_fov_preview_object(obj)
         ]
         if not platform_objects:
-            self.report({'ERROR'}, "No platform found in the scene...")
+            self.report({'ERROR'}, "No visible platform found in the scene.")
             return {'CANCELLED'}
-        
-        # Keep the generated script, scene parts, trajectories, and results together.
-        now = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-        survey_dir = os.path.join(helios_root, f"helios_survey_{now}")
-        os.makedirs(survey_dir, exist_ok=True)
-        export_dir = survey_dir
-        scene.script_path = os.path.join(survey_dir, f"helios_survey_{now}.py")
 
         # Change scanner and platform names to their respective module format
         scanners_to_import = []
@@ -1625,29 +1623,9 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
 
         # Check wether if all platforms have the same scanner settings
         different_scannerStgs = False
-        platform_objects = []
-        for obj in context.view_layer.objects:
-            if (
-                "platform_" in obj.name.lower()
-                and obj.visible_get()
-                and not helios_utils.is_scanner_fov_preview_object(obj)
-            ):
-                platform_objects.append(obj)
-
         for platform_object in platform_objects:
             scanners_to_import.append(platform_object["scannerStgs_name"])
             platforms_to_import.append(platform_object["helios_platform_type"])
-
-            scanner_errors = helios_utils.validate_platform_scanner_settings(
-                platform_object,
-                scene.helios_root,
-            )
-            if scanner_errors:
-                self.report(
-                    {'ERROR'},
-                    f"{platform_object.name}: {'; '.join(scanner_errors)}",
-                )
-                return {'CANCELLED'}
 
             if not scanner_settings_match(platform_objects[0], platform_object):
                 different_scannerStgs = True
@@ -1662,6 +1640,27 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
         if len(types_of_scanners_to_import) != 1:
             self.report({'ERROR'}, "ABORT: Multiple different scanner types not supported.")
             return {'CANCELLED'}
+
+        try:
+            validation_legs = [
+                snapshot_survey_leg(platform_object, scene)
+                for platform_object in platform_objects
+            ]
+            helios_memory.validate_survey_configuration(
+                types_of_scanners_to_import[0],
+                types_of_platforms_to_import[0],
+                validation_legs,
+            )
+        except Exception as exc:
+            self.report({'ERROR'}, f"HELIOS validation failed: {exc}")
+            return {'CANCELLED'}
+
+        # Keep the generated script, scene parts, trajectories, and results together.
+        now = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        survey_dir = os.path.join(helios_root, f"helios_survey_{now}")
+        os.makedirs(survey_dir, exist_ok=True)
+        export_dir = survey_dir
+        scene.script_path = os.path.join(survey_dir, f"helios_survey_{now}.py")
 
         trajectory_paths_by_platform = {}
         trajectory_sample_counts = {}
@@ -1994,7 +1993,7 @@ def _platform_setting(platform_object, scene, key, fallback=0.0):
     return platform_object.get(key, getattr(scene, key, fallback))
 
 
-def snapshot_tls_leg(platform_object, scene):
+def snapshot_survey_leg(platform_object, scene):
     optics_type = str(
         _platform_setting(platform_object, scene, "scanner_info_optics_type", "")
     ).lower()
@@ -2020,6 +2019,7 @@ def snapshot_tls_leg(platform_object, scene):
     return helios_memory.LegSnapshot(
         name=platform_object.name,
         position=(float(position.x), float(position.y), float(position.z)),
+        platform_mode=platform_object.get("platform_mode", "TLS"),
         optics_type=optics_type,
         advanced_enabled=advanced_enabled,
         max_duration=max_duration,
@@ -2169,27 +2169,25 @@ class RunHeliosDirectOperator(bpy.types.Operator):
             )
             return {'CANCELLED'}
 
-        for platform_object in platform_objects:
-            scanner_errors = helios_utils.validate_platform_scanner_settings(
-                platform_object,
-                context.scene.helios_root,
+        try:
+            legs = [
+                snapshot_survey_leg(platform_object, context.scene)
+                for platform_object in platform_objects
+            ]
+            helios_memory.validate_survey_configuration(
+                next(iter(scanner_names)),
+                next(iter(platform_names)),
+                legs,
             )
-            if scanner_errors:
-                self.report(
-                    {'ERROR'},
-                    f"{platform_object.name}: {'; '.join(scanner_errors)}",
-                )
-                return {'CANCELLED'}
+        except Exception as exc:
+            self.report({'ERROR'}, f"HELIOS validation failed: {exc}")
+            return {'CANCELLED'}
 
         try:
             depsgraph = context.evaluated_depsgraph_get()
             meshes = [
                 snapshot_blender_mesh(obj, depsgraph)
                 for obj in scene_objects
-            ]
-            legs = [
-                snapshot_tls_leg(platform_object, context.scene)
-                for platform_object in platform_objects
             ]
         except Exception as exc:
             self.report({'ERROR'}, f"Could not prepare in-memory survey: {exc}")

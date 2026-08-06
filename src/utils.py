@@ -720,45 +720,6 @@ def format_scanner_constraint_range(minimum, maximum, unit):
     return f"Supported: {minimum:g}–{maximum:g} {unit}"
 
 
-def validate_platform_scanner_settings(platform_object, root_path=""):
-    """Validate stored platform settings against its bundled scanner XML."""
-    if not bool(platform_object.get("scannerStgs_advanced_enabled", False)):
-        return []
-    scanner_key = platform_object.get("scannerStgs_name", "")
-    constraints = get_scanner_constraints(root_path, scanner_key)
-    errors = []
-    pulse_frequencies = constraints.get("pulse_frequencies", [])
-    pulse_frequency = float(platform_object.get("scannerStgs_pulse_freq", 0))
-    if pulse_frequencies and pulse_frequency not in pulse_frequencies:
-        supported = ", ".join(f"{value:g}" for value in pulse_frequencies)
-        errors.append(f"pulse frequency {pulse_frequency:g} Hz is not one of {supported} Hz")
-
-    for property_name, minimum_key, maximum_key, label in (
-        ("scannerStgs_scan_freq", "scan_frequency_min", "scan_frequency_max", "scan frequency"),
-    ):
-        value = float(platform_object.get(property_name, 0))
-        minimum = constraints.get(minimum_key, float("nan"))
-        maximum = constraints.get(maximum_key, float("nan"))
-        if (
-            math.isfinite(minimum)
-            and math.isfinite(maximum)
-            and maximum > minimum
-            and not minimum <= value <= maximum
-        ):
-            errors.append(f"{label} {value:g} is outside {minimum:g}–{maximum:g}")
-
-    scan_angle_max = constraints.get("scan_angle_max", float("nan"))
-    scan_angle = abs(float(platform_object.get("scannerStgs_scan_angle", 0)))
-    if math.isfinite(scan_angle_max) and scan_angle > scan_angle_max:
-        errors.append(f"scan angle {scan_angle:g}° exceeds {scan_angle_max:g}°")
-
-    head_rotation_max = constraints.get("head_rotation_max", float("nan"))
-    head_rotation = abs(float(platform_object.get("scannerStgs_head_rotation", 0)))
-    if math.isfinite(head_rotation_max) and head_rotation > head_rotation_max:
-        errors.append(f"head rotation {head_rotation:g}°/s exceeds {head_rotation_max:g}°/s")
-    return errors
-
-
 def validate_scene_xml(xml_path):
     """Validate a HELIOS scene XML with the schema bundled in the wheel."""
     if validate_xml_file is None:
