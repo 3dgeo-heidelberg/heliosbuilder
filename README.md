@@ -7,23 +7,14 @@ In a compact Blender add-on, create your own scene and generate survey scripts c
 
 ## 💻 Installation
 
-1. Clone the repository:
+1. Clone the repository
 
    ```bash
    git clone https://github.com/wialb/HeliosBuilder.git
    cd HeliosBuilder
    ```
 
-2. Set up the conda environment and HELIOS++.
-
-   **Automatically**
-
-   ```bash
-   ./setup.sh
-   ```
-
-   <details>
-   <summary><strong>Manually</strong></summary>
+2. Set up the conda environment
 
    Use the commands matching your Blender version:
 
@@ -41,15 +32,15 @@ In a compact Blender add-on, create your own scene and generate survey scripts c
      conda activate heliosbuilder
      ```
 
-   </details>
+4. Launch Blender
 
-4. Launch Blender:
+   For the HeliosBuilder to work, Blender needs to be launched from the dedicated conda environment `heliosbuilder`. Use the following shell script:
 
    ```bash
    ./launch_blender.sh
    ```
 
-   * Drag and drop the addon into Blender (`HeliosBuilder.zip`)
+   * Drag & drop the addon into Blender (`HeliosBuilder.zip`)
    * The panel appears in the **3D Viewport Sidebar** under the name **HELIOS++**
    * Press `n` in the Blender 3D Viewport to toggle the sidebar
 
