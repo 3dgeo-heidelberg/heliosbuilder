@@ -1551,6 +1551,11 @@ class SetRotationAnglesFromSelectionOperator(bpy.types.Operator):
             getattr(context.view_layer.objects, "active", None)
         )
         if platform_obj is None:
+            for selected_obj in context.selected_objects:
+                platform_obj = helios_utils.platform_object_from_object(selected_obj)
+                if platform_obj is not None:
+                    break
+        if platform_obj is None:
             self.report({'ERROR'}, "Select a platform object.")
             return {'CANCELLED'}
 
@@ -1598,21 +1603,23 @@ class SetRotationAnglesFromSelectionOperator(bpy.types.Operator):
         dist_2d = np.linalg.norm(coords[:, :2], axis=1)
         v_angles = np.degrees(np.arctan2(coords[:, 2], dist_2d))
 
-        fixed_cone_half_angle = helios_utils.get_conic_fov_half_angle(scene, platform_obj)
+        fixed_cone_half_angle = helios_utils.get_fixed_cone_half_angle(scene)
         if fixed_cone_half_angle is not None:
             target_center = (np.min(coords, axis=0) + np.max(coords, axis=0)) / 2.0
-            world_center_h = float(np.degrees(np.arctan2(-target_center[0], target_center[1])) % 360)
-            yaw_deg = platform_obj.rotation_euler.z * 180.0 / math.pi
-            center_h = (world_center_h - yaw_deg) % 360
-            center_dist_2d = float(np.linalg.norm(target_center[:2]))
-            center_v = float(np.degrees(np.arctan2(target_center[2], center_dist_2d)))
+            try:
+                helios_utils.aim_scanner_mount(context, platform_obj, target_center)
+            except ValueError as exc:
+                self.report({'ERROR'}, str(exc))
+                return {'CANCELLED'}
 
-            scene.scannerStgs_rotation_start_angle = center_h
-            scene.scannerStgs_rotation_stop_angle = center_h
-            scene.scannerStgs_min_vertical_angle = center_v
-            scene.scannerStgs_max_vertical_angle = center_v
-
-            self.report({'INFO'}, f"Cone orientation set: Horizontal={center_h:.2f}°, Vertical={center_v:.2f}°")
+            scene.scannerStgs_rotation_start_angle = 0.0
+            scene.scannerStgs_rotation_stop_angle = 0.0
+            scene.scannerStgs_min_vertical_angle = 0.0
+            scene.scannerStgs_max_vertical_angle = 0.0
+            ScannerSettingsToPlatformOperator.execute(self, context)
+            if scene.scannerFov_preview_enabled:
+                helios_utils.refresh_scanner_fov_previews(context)
+            self.report({'INFO'}, "Scanner mount aimed at selection.")
             return {'FINISHED'}
 
         # 5. calculate horizontal range
@@ -1726,7 +1733,7 @@ class OrientScannerMountOperator(bpy.types.Operator):
     """Select the scanner mount for direct viewport orientation."""
 
     bl_idname = "wm.orient_scanner_mount"
-    bl_label = "Orient Scanner"
+    bl_label = "Orient Mount"
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
@@ -1753,7 +1760,7 @@ class ResetScannerMountOperator(bpy.types.Operator):
     """Reset the scanner mount to the selected scan-type preset."""
 
     bl_idname = "wm.reset_scanner_mount"
-    bl_label = "Reset Scanner Orientation"
+    bl_label = "Reset Mount Orientation"
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
@@ -1995,6 +2002,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                         advanced_settings_enabled = scanner_advanced_settings_enabled(platform_object)
                         platform_mode = platform_object.get("platform_mode", "TLS")
                         optics_type = platform_object.get("scanner_info_optics_type", "")
+                        fixed_cone = helios_utils.optics_uses_fixed_cone(optics_type)
                         head_rotation = None
                         head_rotation_comment = "deg/s"
                         horizontal_resolution = 0.0
@@ -2047,12 +2055,20 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                                 and optics_type == "rotating"
                             ),
                         )
+                        if fixed_cone:
+                            rotation_start = 0.0
+                            rotation_stop = 0.0
                         script_file.write("    rotation_start_angle={:.2f} * helios.units.deg,\n".format(rotation_start))
                         script_file.write("    rotation_stop_angle={:.2f} * helios.units.deg,\n".format(rotation_stop))
                         if advanced_settings_enabled:
                             script_file.write("    beam_divergence_angle={:.5f} * helios.units.rad,\n".format(platform_object["scannerStgs_beam_divergence_angle"]))
-                        script_file.write("    min_vertical_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_min_vertical_angle"]))
-                        script_file.write("    max_vertical_angle={:.2f} * helios.units.deg,\n".format(platform_object["scannerStgs_max_vertical_angle"]))
+                        min_vertical_angle = platform_object["scannerStgs_min_vertical_angle"]
+                        max_vertical_angle = platform_object["scannerStgs_max_vertical_angle"]
+                        if fixed_cone:
+                            min_vertical_angle = 0.0
+                            max_vertical_angle = 0.0
+                        script_file.write("    min_vertical_angle={:.2f} * helios.units.deg,\n".format(min_vertical_angle))
+                        script_file.write("    max_vertical_angle={:.2f} * helios.units.deg,\n".format(max_vertical_angle))
                             
                         script_file.write(")\n\n")
 
@@ -2306,6 +2322,7 @@ def snapshot_survey_leg(platform_object, scene):
         _platform_setting(platform_object, scene, "scanner_info_optics_type", "")
     ).lower()
     advanced_enabled = scanner_advanced_settings_enabled(platform_object)
+    fixed_cone = helios_utils.optics_uses_fixed_cone(optics_type)
     max_duration = scanner_max_duration(platform_object, scene)
     rotation_start, rotation_stop = scanner_rotation_interval(
         platform_object,
@@ -2313,6 +2330,9 @@ def snapshot_survey_leg(platform_object, scene):
             not advanced_enabled and optics_type == "rotating"
         ),
     )
+    if fixed_cone:
+        rotation_start = 0.0
+        rotation_stop = 0.0
     head_rotation = float(
         _platform_setting(platform_object, scene, "scannerStgs_head_rotation")
     )
@@ -2340,11 +2360,23 @@ def snapshot_survey_leg(platform_object, scene):
         scan_angle=float(
             _platform_setting(platform_object, scene, "scannerStgs_scan_angle")
         ),
-        min_vertical_angle=float(
-            _platform_setting(platform_object, scene, "scannerStgs_min_vertical_angle")
+        min_vertical_angle=(
+            0.0
+            if fixed_cone
+            else float(_platform_setting(
+                platform_object,
+                scene,
+                "scannerStgs_min_vertical_angle",
+            ))
         ),
-        max_vertical_angle=float(
-            _platform_setting(platform_object, scene, "scannerStgs_max_vertical_angle")
+        max_vertical_angle=(
+            0.0
+            if fixed_cone
+            else float(_platform_setting(
+                platform_object,
+                scene,
+                "scannerStgs_max_vertical_angle",
+            ))
         ),
         scan_frequency=float(
             _platform_setting(platform_object, scene, "scannerStgs_scan_freq")

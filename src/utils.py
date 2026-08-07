@@ -920,6 +920,11 @@ def get_scanner_optics_type(scene, scanner_key=None):
     return (optics or "").strip().lower()
 
 
+def optics_uses_fixed_cone(optics_type):
+    optics_type = str(optics_type or "").strip().lower()
+    return "conic" in optics_type or "risley" in optics_type
+
+
 def get_fixed_cone_half_angle(scene, scanner_key=None):
     """Return the scanner XML half-angle for fixed cone-like deflectors."""
     scanner = get_scanner_definition(scene.helios_root, scanner_key or scene.scannerStgs_name)
@@ -1247,6 +1252,33 @@ def get_platform_scanner_preview_transform(platform_obj, scene=None, scanner_key
     return origin, orientation, scanner_beam_origin_rotation
 
 
+def aim_scanner_mount(context, platform_obj, target_direction):
+    """Rotate the scanner mount so its intrinsic beam points at a world direction."""
+    mount_obj = ensure_scanner_mount(context, platform_obj)
+    direction = Vector(target_direction)
+    if direction.length_squared < 1e-12:
+        raise ValueError("The target direction is too short.")
+
+    _origin, orientation, beam_origin = get_platform_scanner_preview_transform(
+        platform_obj,
+        context.scene,
+        platform_obj.get("scannerStgs_name", context.scene.scannerStgs_name),
+    )
+    beam_direction = (
+        orientation @ beam_origin @ Vector((0.0, 1.0, 0.0))
+    ).normalized()
+    delta = beam_direction.rotation_difference(direction.normalized()).to_matrix()
+    world_rotation = delta @ orientation
+    parent_rotation = platform_obj.matrix_world.to_3x3().normalized()
+    local_rotation = parent_rotation.inverted_safe() @ world_rotation
+
+    mount_obj.rotation_mode = 'XYZ'
+    mount_obj.rotation_euler = local_rotation.to_euler('XYZ')
+    mount_obj.scale = (1.0, 1.0, 1.0)
+    context.view_layer.update()
+    return mount_obj
+
+
 def get_platform_scanner_origin(platform_obj, scene=None):
     """Return the approximate scanner origin for a platform preview object."""
     origin, _orientation, _beam_origin_rotation = get_platform_scanner_preview_transform(
@@ -1292,19 +1324,25 @@ def build_fixed_cone_scanner_fov_mesh_data(
     beam_origin_matrix,
     half_angle,
     scanner_key=None,
+    use_scanner_center_angles=True,
 ):
     """Create a fixed conical FOV preview."""
     distance = max(0.1, scene.scannerFov_preview_range)
     half_angle = min(89.0, max(0.1, half_angle))
-    horizontal = scene.scannerStgs_rotation_start_angle
-    vertical = scene.scannerStgs_min_vertical_angle
-    axis = scanner_direction_from_angles(
-        horizontal,
-        vertical,
-        1.0,
-        orientation_matrix,
-        beam_origin_matrix,
-    ).normalized()
+    if use_scanner_center_angles:
+        axis = scanner_direction_from_angles(
+            scene.scannerStgs_rotation_start_angle,
+            scene.scannerStgs_min_vertical_angle,
+            1.0,
+            orientation_matrix,
+            beam_origin_matrix,
+        ).normalized()
+    else:
+        axis = (
+            orientation_matrix
+            @ beam_origin_matrix
+            @ Vector((0.0, 1.0, 0.0))
+        ).normalized()
     base_center = origin + axis * (distance * math.cos(math.radians(half_angle)))
     radius = distance * math.sin(math.radians(half_angle))
 
@@ -1346,7 +1384,12 @@ def build_scanner_fov_mesh_data(
     platform_obj=None,
 ):
     """Create vertices, edges, and faces for the current scanner FOV preview."""
-    conic_fov_half_angle = get_conic_fov_half_angle(scene, platform_obj, scanner_key)
+    fixed_cone_half_angle = get_fixed_cone_half_angle(scene, scanner_key)
+    conic_fov_half_angle = (
+        fixed_cone_half_angle
+        if fixed_cone_half_angle is not None
+        else get_conic_fov_half_angle(scene, platform_obj, scanner_key)
+    )
     if conic_fov_half_angle is not None:
         return build_fixed_cone_scanner_fov_mesh_data(
             scene,
@@ -1355,6 +1398,7 @@ def build_scanner_fov_mesh_data(
             beam_origin_matrix,
             conic_fov_half_angle,
             scanner_key,
+            use_scanner_center_angles=fixed_cone_half_angle is None,
         )
 
     distance = max(0.1, scene.scannerFov_preview_range)

@@ -123,38 +123,33 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
             col.label(text=f"Type: {scanner_info['name']}")
             col.label(text=f"Family: {scanner_info['family']} | Optics: {scanner_info['optics']}")
 
-        has_fixed_cone = get_conic_fov_half_angle(scene) is not None
+        has_fixed_cone = get_fixed_cone_half_angle(scene) is not None
 
         col.separator()
         col.label(text="Mount orientation:")
         row = col.row(align=True)
-        row.operator(OrientScannerMountOperator.bl_idname, text="Orient Scanner")
+        row.operator(OrientScannerMountOperator.bl_idname, text="Orient")
         row.operator(ResetScannerMountOperator.bl_idname, text="Reset")
 
-        col.separator()
-        col.label(text="Horizontal orientation:")
+        if not has_fixed_cone:
+            col.separator()
+            col.label(text="Horizontal orientation:")
 
-        row = col.row(align=True)
-        row_split = row.split(factor=0.9, align=True)
-        left_side = row_split.row(align=True)
-        if has_fixed_cone:
-            left_side.prop(scene, "scannerStgs_rotation_start_angle", text="Center")
-        else:
+            row = col.row(align=True)
+            row_split = row.split(factor=0.9, align=True)
+            left_side = row_split.row(align=True)
             left_side.prop(scene, "scannerStgs_rotation_start_angle", text="Start")
             left_side.prop(scene, "scannerStgs_rotation_stop_angle", text="Stop")
-        row_split.label(text="   °")
+            row_split.label(text="   °")
 
-        col.label(text="Vertical orientation:")
+            col.label(text="Vertical orientation:")
 
-        row = col.row(align=True)
-        row_split = row.split(factor=0.9, align=True)
-        left_side = row_split.row(align=True)
-        if has_fixed_cone:
-            left_side.prop(scene, "scannerStgs_min_vertical_angle", text="Center")
-        else:
+            row = col.row(align=True)
+            row_split = row.split(factor=0.9, align=True)
+            left_side = row_split.row(align=True)
             left_side.prop(scene, "scannerStgs_min_vertical_angle", text="Min")
             left_side.prop(scene, "scannerStgs_max_vertical_angle", text="Max")
-        row_split.label(text="   °")
+            row_split.label(text="   °")
 
         if scene.platform_mode == "TLS":
             col.label(text="Scan duration:")
@@ -169,7 +164,11 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
         row = layout.row(align=True)
         row.scale_y = 1.2
         row.separator(factor=1.0)
-        row.operator(SetRotationAnglesFromSelectionOperator.bl_idname, text="Set angles from selection", icon='GRID')
+        row.operator(
+            SetRotationAnglesFromSelectionOperator.bl_idname,
+            text="Aim at selection" if has_fixed_cone else "Set angles from selection",
+            icon='GRID',
+        )
         row.separator(factor=1.0)
 
         col.separator()
