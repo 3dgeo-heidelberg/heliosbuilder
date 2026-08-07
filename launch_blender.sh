@@ -2,7 +2,7 @@
 
 set -euo pipefail
 
-ENV_NAME="${HELIOS_CONDA_ENV:-blender-helios}"
+ENV_NAME="${HELIOS_CONDA_ENV:-heliosbuilder}"
 BLENDER_COMMAND="${BLENDER_BIN:-blender}"
 
 find_conda() {

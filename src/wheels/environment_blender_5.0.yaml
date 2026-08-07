@@ -1,10 +1,10 @@
-name: blender-helios
+name: heliosbuilder
 
 channels:
   - conda-forge
 
 dependencies:
-  - python=3.13
+  - python=3.11
   - pip
   - pip:
       - annotated-types
@@ -25,3 +25,4 @@ dependencies:
       - xmlschema
       - vedo
       - trame<3
+      - ./src/wheels/helios-3.0.0a3.dev80+ge93d784d1-cp311-cp311-manylinux_2_28_x86_64.whl

@@ -3,8 +3,10 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-ENV_NAME="${HELIOS_CONDA_ENV:-blender-helios}"
+ENV_NAME="${HELIOS_CONDA_ENV:-heliosbuilder}"
 BLENDER_COMMAND="${BLENDER_BIN:-blender}"
+
+cd "$SCRIPT_DIR"
 
 find_conda() {
     local candidate
@@ -38,41 +40,28 @@ fi
 
 if ! BLENDER_INFO="$(
     env -u PYTHONPATH "$BLENDER_PATH" --factory-startup --background --python-expr \
-        "import bpy, sys; print(f'HELIOS_SETUP={bpy.app.version[0]}|{sys.version_info.major}.{sys.version_info.minor}')"
+        "import bpy; print(f'HELIOS_SETUP={bpy.app.version[0]}.{bpy.app.version[1]}')"
 )"; then
-    printf 'Error: Blender could not be started to detect its Python version.\n' >&2
+    printf 'Error: Blender could not be started to detect its version.\n' >&2
     exit 1
 fi
 
-SETUP_INFO="$(
+BLENDER_VERSION="$(
     printf '%s\n' "$BLENDER_INFO" \
         | sed -n 's/^HELIOS_SETUP=//p' \
         | tail -n 1
 )"
-BLENDER_MAJOR="${SETUP_INFO%%|*}"
-PYTHON_VERSION="${SETUP_INFO#*|}"
 
-if [[ -z "$SETUP_INFO" || "$SETUP_INFO" != *"|"* ]]; then
-    printf 'Error: Could not determine Blender compatibility information.\n' >&2
-    exit 1
-fi
-
-if [[ "$BLENDER_MAJOR" != "5" ]]; then
-    printf 'Error: Blender 5 is required; detected Blender major version %s.\n' \
-        "$BLENDER_MAJOR" >&2
-    exit 1
-fi
-
-case "$PYTHON_VERSION" in
-    3.11)
-        PYTHON_ABI="311"
+case "$BLENDER_VERSION" in
+    5.0)
+        ENV_FILE="$SCRIPT_DIR/src/wheels/environment_blender_5.0.yaml"
         ;;
-    3.13)
-        PYTHON_ABI="313"
+    5.1|5.2)
+        ENV_FILE="$SCRIPT_DIR/src/wheels/environment_blender_5.1_5.2.yaml"
         ;;
     *)
-        printf 'Error: Blender Python %s is unsupported. Expected 3.11 or 3.13.\n' \
-            "$PYTHON_VERSION" >&2
+        printf 'Error: Blender %s is unsupported. Expected Blender 5.0, 5.1, or 5.2.\n' \
+            "${BLENDER_VERSION:-unknown}" >&2
         exit 1
         ;;
 esac
@@ -82,27 +71,13 @@ if [[ "$(uname -s)" != "Linux" || "$(uname -m)" != "x86_64" ]]; then
     exit 1
 fi
 
-ENV_FILE="$SCRIPT_DIR/src/wheels/environment_${PYTHON_ABI}.yaml"
-shopt -s nullglob
-WHEELS=(
-    "$SCRIPT_DIR"/src/wheels/helios-*-cp"$PYTHON_ABI"-cp"$PYTHON_ABI"-manylinux_2_28_x86_64.whl
-)
-shopt -u nullglob
-
 if [[ ! -f "$ENV_FILE" ]]; then
     printf 'Error: Environment file not found: %s\n' "$ENV_FILE" >&2
     exit 1
 fi
 
-if (( ${#WHEELS[@]} != 1 )); then
-    printf 'Error: Expected exactly one HELIOS wheel for CPython %s, found %d.\n' \
-        "$PYTHON_ABI" "${#WHEELS[@]}" >&2
-    exit 1
-fi
-WHEEL="${WHEELS[0]}"
-
-printf 'Blender uses Python %s; configuring conda environment %s.\n' \
-    "$PYTHON_VERSION" "$ENV_NAME"
+printf 'Blender %s detected; configuring conda environment %s from %s.\n' \
+    "$BLENDER_VERSION" "$ENV_NAME" "$(basename "$ENV_FILE")"
 
 if conda_clean env list | awk -v name="$ENV_NAME" '$1 == name { found = 1 } END { exit !found }'; then
     conda_clean env update --name "$ENV_NAME" --file "$ENV_FILE"
@@ -110,30 +85,18 @@ else
     conda_clean env create --yes --name "$ENV_NAME" --file "$ENV_FILE"
 fi
 
-conda_clean run --name "$ENV_NAME" -- \
-    env -u PYTHONPATH python -m pip install --upgrade "$WHEEL"
-
-if ! ENVIRONMENT_INFO="$(
+if ! SITE_PACKAGES="$(
     conda_clean run --name "$ENV_NAME" -- \
         env -u PYTHONPATH python -c \
-        'import sys, sysconfig; print("{}.{}|{}".format(sys.version_info.major, sys.version_info.minor, sysconfig.get_paths()["purelib"]))' \
+        'import sysconfig; print(sysconfig.get_paths()["purelib"])' \
         | tail -n 1
 )"; then
     printf 'Error: Could not inspect conda environment %s.\n' "$ENV_NAME" >&2
     exit 1
 fi
 
-ENVIRONMENT_PYTHON="${ENVIRONMENT_INFO%%|*}"
-SITE_PACKAGES="${ENVIRONMENT_INFO#*|}"
-
-if [[ -z "$ENVIRONMENT_INFO" || "$ENVIRONMENT_INFO" != *"|"* || ! -d "$SITE_PACKAGES" ]]; then
+if [[ -z "$SITE_PACKAGES" || ! -d "$SITE_PACKAGES" ]]; then
     printf 'Error: Could not determine conda site-packages directory.\n' >&2
-    exit 1
-fi
-
-if [[ "$ENVIRONMENT_PYTHON" != "$PYTHON_VERSION" ]]; then
-    printf 'Error: Blender uses Python %s but conda environment %s uses Python %s.\n' \
-        "$PYTHON_VERSION" "$ENV_NAME" "$ENVIRONMENT_PYTHON" >&2
     exit 1
 fi
 
