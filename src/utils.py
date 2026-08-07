@@ -50,6 +50,7 @@ HELIOS_MTL_KEYS = (
 )
 HELIOS_OBJECT_SETTINGS_KEY = "__all__"
 _ENUM_ITEM_CACHE = {}
+SUPPORTED_PLATFORM_KEYS = ("tripod", "simple_linearpath")
 
 _BBOX_QUERY_SCRIPT = """
 import json
@@ -449,16 +450,17 @@ def patch_obj_materials_with_helios_settings(obj_path, obj):
 
 
 def get_platform_items(self, context):
-    """Populate platforms from the registry bundled with HELIOS."""
+    """Populate supported platforms from the registry bundled with HELIOS."""
     items = []
-    for platform_key in PLATFORM_REGISTRY:
+    for platform_key in SUPPORTED_PLATFORM_KEYS: # We only support simple platforms for now
+        if platform_key not in PLATFORM_REGISTRY:
+            continue
         platform = get_platform_definition("", platform_key)
         display_name = platform.get("name") if platform is not None else platform_key
         platform_type = platform.get("type") if platform is not None else ""
         description = f"HELIOS platform type: {platform_type}" if platform_type else ""
         items.append((platform_key, display_name or platform_key, description))
 
-    items.sort(key=lambda item: (item[0] != "tripod", item[1].casefold()))
     if not items:
         items = [('NONE', "HELIOS unavailable", HELIOS_IMPORT_ERROR)]
     
@@ -2135,6 +2137,22 @@ def resolve_scene_part_bbox(scene, loader_type, source_path, loader_params):
     return None, errors
 
 
+def iter_action_fcurves(action):
+    """Yield animation curves from legacy and Blender 5 layered actions."""
+    if action is None:
+        return
+
+    legacy_fcurves = getattr(action, "fcurves", None)
+    if legacy_fcurves is not None:
+        yield from legacy_fcurves
+        return
+
+    for layer in getattr(action, "layers", ()):
+        for strip in getattr(layer, "strips", ()):
+            for channelbag in getattr(strip, "channelbags", ()):
+                yield from channelbag.fcurves
+
+
 def get_object_animation_frame_range(obj):
     """Return the frame range covered by an object's animation curves."""
     action = getattr(getattr(obj, "animation_data", None), "action", None)
@@ -2142,16 +2160,14 @@ def get_object_animation_frame_range(obj):
         return None
 
     frames = []
-    action_fcurves = getattr(action, "fcurves", None)
-    if action_fcurves is not None:
-        for fcurve in action_fcurves:
-            if fcurve.data_path not in {
-                "location",
-                "rotation_euler",
-                "rotation_quaternion",
-            }:
-                continue
-            frames.extend(keyframe.co.x for keyframe in fcurve.keyframe_points)
+    for fcurve in iter_action_fcurves(action):
+        if fcurve.data_path not in {
+            "location",
+            "rotation_euler",
+            "rotation_quaternion",
+        }:
+            continue
+        frames.extend(keyframe.co.x for keyframe in fcurve.keyframe_points)
 
     if frames:
         return min(frames), max(frames)

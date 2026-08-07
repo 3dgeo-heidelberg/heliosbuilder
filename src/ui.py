@@ -199,6 +199,7 @@ class HELIOS_Platform_SubPanel(bpy.types.Panel):
             "scannerStgs_name",
             "helios_platform_type",
             "platform_speed",
+            "trajectory_curve",
             "tripod_x",
             "tripod_y",
             "tripod_z",
@@ -245,6 +246,15 @@ class HELIOS_Platform_SubPanel(bpy.types.Panel):
             # The button to import the trajectory file and execute the animation
             op_file = row_split.operator(ImportPlatformOperator.bl_idname, text="File", icon='FILE_FOLDER')
             op_file.source = "WAYPOINTS_FILE"
+
+            row = col.row(align=True)
+            row.prop(scene, "trajectory_curve", text="Curve")
+            op_curve = row.operator(
+                ImportPlatformOperator.bl_idname,
+                text="Add",
+                icon='CURVE_DATA',
+            )
+            op_curve.source = "CURVE"
 
 class HELIOS_Material_SubPanel(bpy.types.Panel):
     bl_label = "Advanced Material Properties"

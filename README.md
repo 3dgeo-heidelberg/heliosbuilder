@@ -22,6 +22,7 @@ In a compact Blender add-on, create your own scene and generate survey scripts c
 
      ```bash
      conda env create -f src/wheels/environment_blender_5.0.yaml
+     conda init
      conda activate heliosbuilder
      ```
 
@@ -29,6 +30,7 @@ In a compact Blender add-on, create your own scene and generate survey scripts c
 
      ```bash
      conda env create -f src/wheels/environment_blender_5.1_5.2.yaml
+     conda init
      conda activate heliosbuilder
      ```
 
@@ -55,14 +57,14 @@ In a compact Blender add-on, create your own scene and generate survey scripts c
 ## 👥 UI Overview
 - `HELIOS++` main panel: configurable output directory and access to subpanels.
 - `Scene Import`: XML-based scene importer.
-- `Platform Configuration`: pick platform type, add tripod (manual positioning) or import waypoints for MLS, ALS and ULS.
+- `Platform Configuration`: pick a platform type and use a tripod, waypoint file, or Blender curve trajectory.
 - `Scanner Configuration`: adjust head rotation, scan angles, pulse frequency, resolutions and beam divergence.
 - `Export script`: create a standalone HELIOS++ Python survey script or run the survey directly with HELIOS from Blender's Python environment.
 
 ## ⌨ Usage
 1. The output directory defaults to `//output`, meaning an `output` folder beside the saved `.blend` file. Change it in the HELIOS++ panel when needed.
 2. Manually import and position your scene objects. If you already have an XML scene file ready, in "Scene Import" use `Import HELIOS++ from XML` to import sceneparts referenced by the XML file.
-3. In "Platform Configuration" choose a platform type. For Tripods, specifiy a position, for moving platforms, specify waypoints.
+3. In "Platform Configuration" choose a platform type. For tripods, specify a position; for moving platforms, choose a waypoint file or curve.
 <!--use `Import trajectory` to load a `.trj` file and create an animated platform object.-->
 4. In "Scanner Configuration", choose a scanner and configure the parameters.
 5. Click "Confirm" to add the platform and scanner to the survey

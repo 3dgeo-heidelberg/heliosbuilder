@@ -1,6 +1,6 @@
 import bpy
 from bpy.app.handlers import persistent
-from bpy.props import StringProperty, EnumProperty, IntProperty, FloatProperty, CollectionProperty, BoolProperty
+from bpy.props import StringProperty, EnumProperty, IntProperty, FloatProperty, CollectionProperty, BoolProperty, PointerProperty
 from bpy.utils import register_class, unregister_class
 
 from .operators import *
@@ -151,6 +151,10 @@ def update_platform_speed(self, context):
         return
 
     platform_obj["platform_speed"] = scene.platform_speed
+
+
+def trajectory_curve_poll(self, obj):
+    return obj is not None and obj.type == 'CURVE'
 
 
 def update_tripod_position(self, context):
@@ -522,6 +526,12 @@ def register():
     scene.helios_live_checkbox = BoolProperty(name="Helios++ Live", default=False, description="Enable Helios++ live preview when running the survey script.")
 
     scene.waypoints = CollectionProperty(type=WaypointItem)
+    scene.trajectory_curve = PointerProperty(
+        name="Trajectory Curve",
+        description="Curve used to create the platform trajectory",
+        type=bpy.types.Object,
+        poll=trajectory_curve_poll,
+    )
     scene.platform_mode = StringProperty(name="Platform Mode", default="TLS", description="Type of platform: TLS (tripod), MLS (mobile laser scanning), ULS (unmanned laser scanning), ALS (airborne laser scanning)")
     scene.platform_speed = FloatProperty(name="Speed", default=3, precision=3, update=update_platform_speed, description="Speed of the platform in meters per second.")
     scene.tripod_x = FloatProperty(name="Tripod X", default=0.0, update=update_tripod_position)
@@ -679,7 +689,7 @@ def unregister():
 
     scene_properties = (
         "helios_root", "helios_platform_type", "verbosity_dropdown",
-        "format_dropdown", "helios_live_checkbox", "waypoints", "platform_mode",
+        "format_dropdown", "helios_live_checkbox", "waypoints", "trajectory_curve", "platform_mode",
         "platform_speed", "tripod_x", "tripod_y", "tripod_z", "scannerStgs_name",
         "scanner_info_type", "scanner_info_family", "scanner_info_optics_type",
         "scannerStgs_advanced_enabled", "scannerStgs_head_rotation",

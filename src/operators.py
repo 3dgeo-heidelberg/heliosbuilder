@@ -828,6 +828,146 @@ class PlatformImportHelpers:
                 obj.location = location
         return platform_obj
 
+    def curve_trajectory_waypoints(self, context, curve_obj):
+        """Evaluate one Blender curve spline into ordered world-space points."""
+        if curve_obj is None or curve_obj.type != 'CURVE':
+            raise ValueError("Select a curve object for the trajectory.")
+        if len(curve_obj.data.splines) != 1:
+            raise ValueError("The trajectory curve must contain exactly one spline. The selected object is either empty or contains multiple disconnected splines.")
+
+        temporary_curve = curve_obj.data.copy()
+        temporary_object = curve_obj.copy()
+        evaluated_object = None
+        temporary_object.data = temporary_curve
+        temporary_object.animation_data_clear()
+        temporary_object.parent = None
+        temporary_object.constraints.clear()
+        temporary_object.modifiers.clear()
+        temporary_object.matrix_world = curve_obj.matrix_world.copy()
+        temporary_curve.bevel_depth = 0.0
+        temporary_curve.extrude = 0.0
+        temporary_curve.bevel_object = None
+        temporary_curve.taper_object = None
+        context.scene.collection.objects.link(temporary_object)
+
+        try:
+            depsgraph = context.evaluated_depsgraph_get()
+            depsgraph.update()
+            evaluated_object = temporary_object.evaluated_get(depsgraph)
+            mesh = evaluated_object.to_mesh()
+            vertex_count = len(mesh.vertices)
+            if vertex_count < 2 or not mesh.edges:
+                raise ValueError("The trajectory curve must contain at least two points.")
+
+            adjacency = [set() for _ in range(vertex_count)]
+            for edge in mesh.edges:
+                start, stop = edge.vertices
+                adjacency[start].add(stop)
+                adjacency[stop].add(start)
+
+            if any(len(neighbors) not in {1, 2} for neighbors in adjacency):
+                raise ValueError("The trajectory curve could not be reduced to one path.")
+
+            endpoints = [
+                index for index, neighbors in enumerate(adjacency)
+                if len(neighbors) == 1
+            ]
+            if len(endpoints) not in {0, 2}:
+                raise ValueError("The trajectory curve must be a single open or cyclic path.")
+
+            cyclic = not endpoints
+            start = min(endpoints) if endpoints else 0
+            ordered_indices = [start]
+            visited = {start}
+            previous = None
+            current = start
+
+            while len(visited) < vertex_count:
+                candidates = sorted(
+                    neighbor for neighbor in adjacency[current]
+                    if neighbor != previous and neighbor not in visited
+                )
+                if cyclic and previous is None and len(candidates) == 2:
+                    candidates = candidates[:1]
+                elif len(candidates) != 1:
+                    raise ValueError("The trajectory curve contains disconnected geometry.")
+                next_index = candidates[0]
+                ordered_indices.append(next_index)
+                visited.add(next_index)
+                previous, current = current, next_index
+
+            if cyclic:
+                if start not in adjacency[current]:
+                    raise ValueError("The cyclic trajectory curve is not connected.")
+                ordered_indices.append(start)
+
+            world_matrix = curve_obj.matrix_world
+            waypoints = []
+            for index in ordered_indices:
+                point = world_matrix @ mesh.vertices[index].co
+                if not waypoints or (point - Vector(waypoints[-1])).length > 1e-8:
+                    waypoints.append(tuple(point))
+
+            if len(waypoints) < 2:
+                raise ValueError("The trajectory curve must contain two distinct points.")
+            return waypoints
+        finally:
+            if evaluated_object is not None:
+                evaluated_object.to_mesh_clear()
+            bpy.data.objects.remove(temporary_object, do_unlink=True)
+            bpy.data.curves.remove(temporary_curve)
+
+    def animate_platform_waypoints(self, scene, platform_obj, waypoints, speed):
+        """Animate a platform through world-space points at a constant speed."""
+        if speed <= 0.0:
+            raise ValueError("Platform speed must be greater than zero.")
+
+        scene.waypoints.clear()
+        for waypoint in waypoints:
+            item = scene.waypoints.add()
+            item.co = waypoint
+
+        fps = scene.render.fps / (scene.render.fps_base or 1.0)
+        if fps <= 0.0:
+            raise ValueError("Scene frame rate must be greater than zero.")
+
+        platform_obj.animation_data_clear()
+        platform_obj.rotation_mode = 'XYZ'
+        current_frame = 1.0
+        last_frame = 1
+
+        for index, waypoint in enumerate(waypoints):
+            if index < len(waypoints) - 1:
+                direction = Vector(waypoints[index + 1]) - Vector(waypoint)
+            else:
+                direction = Vector(waypoint) - Vector(waypoints[index - 1])
+
+            distance = direction.length
+            if distance > 0.0:
+                yaw = math.atan2(direction.y, direction.x) - math.pi / 2
+                pitch = -math.asin(direction.z / distance)
+                platform_obj.rotation_euler = (0.0, pitch, yaw)
+
+            if index > 0:
+                segment_length = (
+                    Vector(waypoint) - Vector(waypoints[index - 1])
+                ).length
+                current_frame += max((segment_length / speed) * fps, 1.0)
+
+            target_frame = int(round(current_frame))
+            platform_obj.location = waypoint
+            platform_obj.keyframe_insert(data_path="location", frame=target_frame)
+            platform_obj.keyframe_insert(data_path="rotation_euler", frame=target_frame)
+            last_frame = max(last_frame, target_frame)
+
+        action = getattr(getattr(platform_obj, "animation_data", None), "action", None)
+        for fcurve in helios_utils.iter_action_fcurves(action):
+            for keyframe in fcurve.keyframe_points:
+                keyframe.interpolation = 'LINEAR'
+
+        scene.frame_end = last_frame
+        return len(waypoints)
+
 
 class ImportFromScript(PlatformImportHelpers, bpy.types.Operator, ImportHelper):
     """Import scene objects and survey settings from a HELIOS Python script."""
@@ -867,8 +1007,7 @@ class ImportFromScript(PlatformImportHelpers, bpy.types.Operator, ImportHelper):
     def set_animation_interpolation_linear(self, obj):
         try:
             action = getattr(getattr(obj, "animation_data", None), "action", None)
-            fcurves = getattr(action, "fcurves", []) if action is not None else []
-            for fcurve in fcurves:
+            for fcurve in helios_utils.iter_action_fcurves(action):
                 for keyframe in fcurve.keyframe_points:
                     keyframe.interpolation = 'LINEAR'
         except Exception:
@@ -1130,6 +1269,8 @@ class ImportPlatformOperator(PlatformImportHelpers, bpy.types.Operator, ImportHe
     def invoke(self, context, event):
         if self.source == "STATIC":
             return self.execute(context)
+        elif self.source == "CURVE":
+            return self.execute(context)
         elif self.source == "WAYPOINTS_FILE":
             context.window_manager.fileselect_add(self)
             return {'RUNNING_MODAL'}
@@ -1139,6 +1280,18 @@ class ImportPlatformOperator(PlatformImportHelpers, bpy.types.Operator, ImportHe
     def execute(self, context):
         scene = context.scene
         platform_type = scene.helios_platform_type
+        curve_obj = None
+        curve_waypoints = None
+
+        if self.source == "CURVE":
+            curve_obj = scene.trajectory_curve
+            try:
+                curve_waypoints = self.curve_trajectory_waypoints(context, curve_obj)
+                if scene.platform_speed <= 0.0:
+                    raise ValueError("Platform speed must be greater than zero.")
+            except Exception as exc:
+                self.report({'ERROR'}, str(exc))
+                return {'CANCELLED'}
         
         up_axis = 'Z'
         forward_axis = 'Y'
@@ -1222,6 +1375,22 @@ class ImportPlatformOperator(PlatformImportHelpers, bpy.types.Operator, ImportHe
             return {'FINISHED'}
 
         elif scene.platform_mode in ['MLS', 'ULS', 'ALS']:
+            if curve_waypoints is not None:
+                obj["trj_file_file"] = ""
+                obj["trajectory_curve"] = curve_obj.name
+                waypoint_count = self.animate_platform_waypoints(
+                    scene,
+                    obj,
+                    curve_waypoints,
+                    scene.platform_speed,
+                )
+                ScannerSettingsToPlatformOperator.execute(self, context)
+                self.report(
+                    {'INFO'},
+                    f"Trajectory created from curve with {waypoint_count} points.",
+                )
+                return {'FINISHED'}
+
             scene.waypoints.clear()         # Clear existing waypoints
             obj.rotation_mode = 'XYZ'
             current_frame = 1               # Start at frame 1
@@ -1311,7 +1480,9 @@ class ImportPlatformOperator(PlatformImportHelpers, bpy.types.Operator, ImportHe
             # Set all keyframe interpolations to linear
             try:
                 if obj.animation_data and obj.animation_data.action:
-                    for fcurve in obj.animation_data.action.fcurves:
+                    for fcurve in helios_utils.iter_action_fcurves(
+                        obj.animation_data.action
+                    ):
                         for kf in fcurve.keyframe_points:
                             kf.interpolation = 'LINEAR'
             except Exception as e:
