@@ -1,5 +1,5 @@
 
-# 🔌 HELIOS++ Extension Suite
+# 🔌 HELIOS++ Builder
 
 **HELIOS++ for Blender**
 
@@ -7,53 +7,52 @@ In a compact Blender add-on, create your own scene and generate survey scripts c
 
 ## 💻 Installation
 
-Requires Linux x86-64, Blender 5, and conda.
-
 1. Clone the repository:
-```bash
-git clone https://github.com/wialb/HeliosBuilder.git
-cd HeliosBuilder
-```
 
-2. Set up the conda environment and HELIOS++ automatically:
-```bash
-./setup.sh
-```
+   ```bash
+   git clone https://github.com/wialb/HeliosBuilder.git
+   cd HeliosBuilder
+   ```
 
-<details>
-<summary>... Or manually</summary>
+2. Set up the conda environment and HELIOS++.
 
-Use only the commands matching Blender's Python version.
+   **Automatically**
 
-**Blender 5.0 / Python 3.11**
+   ```bash
+   ./setup.sh
+   ```
 
-```bash
-conda env create -f src/wheels/environment_311.yaml
-conda activate blender-helios
-python -m pip install src/wheels/helios-3.0.0a3.dev80+ge93d784d1-cp311-cp311-manylinux_2_28_x86_64.whl
-```
+   <details>
+   <summary><strong>Manually</strong></summary>
 
-**Blender 5.1/5.2 / Python 3.13**
+   Use the commands matching your Blender version:
 
-```bash
-conda env create -f src/wheels/environment_313.yaml
-conda activate blender-helios
-python -m pip install src/wheels/helios-3.0.0a3.dev80+ge93d784d1-cp313-cp313-manylinux_2_28_x86_64.whl
-```
+   * **Blender 5.0**
 
-</details>
+     ```bash
+     conda env create -f src/wheels/environment_blender_5.0.yaml
+     conda activate heliosbuilder
+     ```
 
+   * **Blender 5.1 or 5.2**
 
-3. Launch Blender:
-```bash
-./launch_blender.sh
-```
+     ```bash
+     conda env create -f src/wheels/environment_blender_5.1_5.2.yaml
+     conda activate heliosbuilder
+     ```
 
-- Drag & drop the addon in Blender (`HeliosBuilder.zip`)
-    
+   </details>
 
-The panel appears in the 3D Viewport Sidebar under the name "HELIOS++".
-    - Press `n` in the Blender 3D Viewport to toggle the sidebar.
+4. Launch Blender:
+
+   ```bash
+   ./launch_blender.sh
+   ```
+
+   * Drag and drop the addon into Blender (`HeliosBuilder.zip`)
+   * The panel appears in the **3D Viewport Sidebar** under the name **HELIOS++**
+   * Press `n` in the Blender 3D Viewport to toggle the sidebar
+
 
 ## 🗂️ Compatibility & Requirements
 
