@@ -83,6 +83,16 @@ def update_scanner_profile(self, context):
         "scannerStgs_pulse_freq_choice",
         str(int(scene.scannerStgs_pulse_freq)),
     )
+    platform_obj = active_platform_object_for_ui_sync(context)
+    platform_type = (
+        platform_type_from_platform_object(platform_obj)
+        if platform_obj is not None
+        else scene.helios_platform_type
+    )
+    scene.platform_mode = get_platform_scanner_mode(
+        platform_type,
+        scene.scannerStgs_name,
+    )
     ScannerSettingsToPlatformOperator.execute(self, context)
 
 
@@ -134,7 +144,10 @@ def update_platform_type(self, context):
         return
 
     platform_type = scene.helios_platform_type
-    scene.platform_mode = platform_mode_from_name(platform_type)
+    scene.platform_mode = get_platform_scanner_mode(
+        platform_type,
+        scene.scannerStgs_name,
+    )
 
 
 def update_platform_speed(self, context):
@@ -225,24 +238,27 @@ def object_is_selected_for_ui_sync(obj):
 
 def active_platform_object_for_ui_sync(context):
     active_obj = getattr(context, "active_object", None)
+    active_platform = platform_object_from_object(active_obj)
     if (
-        is_platform_object_for_ui_sync(active_obj)
+        active_platform is not None
         and object_is_selected_for_ui_sync(active_obj)
     ):
-        return active_obj
+        return active_platform
 
     view_layer = getattr(context, "view_layer", None)
     if view_layer is not None:
         active_obj = getattr(view_layer.objects, "active", None)
+        active_platform = platform_object_from_object(active_obj)
         if (
-            is_platform_object_for_ui_sync(active_obj)
+            active_platform is not None
             and object_is_selected_for_ui_sync(active_obj)
         ):
-            return active_obj
+            return active_platform
 
     for obj in getattr(context, "selected_objects", []):
-        if is_platform_object_for_ui_sync(obj):
-            return obj
+        platform_obj = platform_object_from_object(obj)
+        if platform_obj is not None:
+            return platform_obj
 
     return None
 
@@ -343,10 +359,14 @@ def sync_scene_from_platform_object(context, platform_obj, force=False, redraw=T
         platform_mode = platform_obj.get("platform_mode")
         if not platform_mode and platform_obj.name.lower().startswith("platform_tripod"):
             platform_mode = "TLS"
+        platform_type = platform_type_from_platform_object(platform_obj)
+        scanner_name = platform_obj.get("scannerStgs_name") or scene.scannerStgs_name
+        if platform_type:
+            platform_mode = get_platform_scanner_mode(platform_type, scanner_name)
+            if platform_obj.get("platform_mode") != platform_mode:
+                platform_obj["platform_mode"] = platform_mode
         if platform_mode and scene.platform_mode != platform_mode:
             scene.platform_mode = platform_mode
-
-        platform_type = platform_type_from_platform_object(platform_obj)
         if platform_type and scene.helios_platform_type != platform_type:
             safe_set_enum_property(scene, "helios_platform_type", platform_type)
 
@@ -357,8 +377,7 @@ def sync_scene_from_platform_object(context, platform_obj, force=False, redraw=T
         elif "platform_speed" in platform_obj:
             scene.platform_speed = float(platform_obj["platform_speed"])
 
-        scanner_name = platform_obj.get("scannerStgs_name")
-        if scanner_name:
+        if platform_obj.get("scannerStgs_name"):
             if scene.scannerStgs_name != scanner_name:
                 if safe_set_enum_property(scene, "scannerStgs_name", scanner_name):
                     update_scanner_info(scene)
@@ -412,6 +431,7 @@ def sync_active_platform_to_scene_on_depsgraph(_scene, *_args):
 def sync_active_platform_to_scene_timer():
     try:
         sync_active_platform_to_scene(bpy.context)
+        refresh_scanner_fov_preview_if_mount_changed(bpy.context)
     except Exception:
         pass
     return 0.2
@@ -442,6 +462,8 @@ def addon_classes():
         ImportPlatformOperator,
         ScannerSettingsToPlatformOperator,
         SetRotationAnglesFromSelectionOperator,
+        OrientScannerMountOperator,
+        ResetScannerMountOperator,
         UpdateScannerFOVPreviewOperator,
         ClearScannerFOVPreviewOperator,
         CreateHeliosScriptOperator,

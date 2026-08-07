@@ -42,6 +42,8 @@ SCENE_PREVIEW_RECENTER_THRESHOLD = 10000.0
 SCANNER_FOV_PREVIEW_PROP = "helios_scanner_fov_preview"
 SCANNER_FOV_PREVIEW_PLATFORM_PROP = "helios_scanner_fov_platform"
 SCANNER_FOV_PREVIEW_MATERIAL = "HELIOS Scanner FOV Preview"
+SCANNER_MOUNT_PROP = "helios_scanner_mount"
+SCANNER_MOUNT_NAME_PROP = "helios_scanner_mount_name"
 HELIOS_MTL_KEYS = (
     "helios_reflectance",
     "helios_classification",
@@ -50,6 +52,7 @@ HELIOS_MTL_KEYS = (
 )
 HELIOS_OBJECT_SETTINGS_KEY = "__all__"
 _ENUM_ITEM_CACHE = {}
+_SCANNER_FOV_MOUNT_SIGNATURE = None
 SUPPORTED_PLATFORM_KEYS = ("tripod", "simple_linearpath")
 
 _BBOX_QUERY_SCRIPT = """
@@ -478,7 +481,7 @@ def get_scanner_items(self, context):
             if scanner_element is not None
             else scanner_id
         )
-        family = "ALS" if "als" in scanner_xml_path else "TLS/MLS"
+        family = get_scanner_family(scanner)
         label = f"{display_name or scanner} ({family})"
         items.append((scanner, label, f"HELIOS scanner id: {scanner_id}"))
 
@@ -567,6 +570,23 @@ def get_platform_mode(platform_key):
     return "MLS"
 
 
+def get_scanner_family(scanner_key):
+    """Return the survey family declared by the HELIOS scanner profile."""
+    scanner_definition = SCANNER_REGISTRY.get(scanner_key)
+    if scanner_definition is None:
+        return "TLS/MLS"
+
+    scanner_xml_path, _scanner_id = scanner_definition
+    return "ALS" if "scanners_als" in scanner_xml_path else "TLS/MLS"
+
+
+def get_platform_scanner_mode(platform_key, scanner_key):
+    """Resolve TLS, MLS, or ALS from the platform and scanner profiles."""
+    if get_platform_mode(platform_key) == "TLS":
+        return "TLS"
+    return "ALS" if get_scanner_family(scanner_key) == "ALS" else "MLS"
+
+
 def parse_xml_float(value, default=0.0):
     """Parse a numeric XML attribute, falling back when it is absent."""
     if value is None:
@@ -649,6 +669,25 @@ def get_platform_scanner_mount_rotation(scene, platform_obj):
     return xml_rotation_matrix(scanner_mount)
 
 
+def get_scanner_beam_origin_offset(scene, scanner_key=None):
+    """Return the scanner beamOrigin translation from the scanner XML."""
+    if scene is None:
+        return Vector((0.0, 0.0, 0.0))
+
+    scanner = get_scanner_definition(
+        scene.helios_root,
+        scanner_key or scene.scannerStgs_name,
+    )
+    beam_origin = scanner.find("beamOrigin") if scanner is not None else None
+    if beam_origin is None:
+        return Vector((0.0, 0.0, 0.0))
+    return Vector((
+        parse_xml_float(beam_origin.get("x")),
+        parse_xml_float(beam_origin.get("y")),
+        parse_xml_float(beam_origin.get("z")),
+    ))
+
+
 def get_scanner_beam_origin_rotation(scene, scanner_key=None):
     """Return the root scanner beamOrigin attitude from the scanner XML."""
     if scene is None:
@@ -660,6 +699,132 @@ def get_scanner_beam_origin_rotation(scene, scanner_key=None):
     )
     beam_origin = scanner.find("beamOrigin") if scanner is not None else None
     return xml_rotation_matrix(beam_origin)
+
+
+def is_scanner_mount_object(obj):
+    return bool(obj and obj.get(SCANNER_MOUNT_PROP))
+
+
+def platform_object_from_object(obj):
+    """Resolve a platform root from the platform itself or one of its children."""
+    current = obj
+    while current is not None:
+        if (
+            current.name.lower().startswith("platform_")
+            and not is_scanner_fov_preview_object(current)
+        ):
+            return current
+        current = current.parent
+    return None
+
+
+def find_scanner_mount(platform_obj):
+    if platform_obj is None:
+        return None
+
+    stored_name = platform_obj.get(SCANNER_MOUNT_NAME_PROP)
+    stored_mount = bpy.data.objects.get(stored_name) if stored_name else None
+    if stored_mount is not None and stored_mount.parent == platform_obj:
+        return stored_mount
+
+    for child in platform_obj.children:
+        if is_scanner_mount_object(child):
+            platform_obj[SCANNER_MOUNT_NAME_PROP] = child.name
+            return child
+    return None
+
+
+def scanner_mount_preset_rotation(scene, platform_obj, scan_type):
+    """Point the selected scanner forward, cross-track, or down."""
+    if scan_type == "ALS":
+        target = (
+            Matrix.Rotation(math.radians(90.0), 3, Vector((0.0, 0.0, 1.0)))
+            @ Matrix.Rotation(math.radians(-90.0), 3, Vector((1.0, 0.0, 0.0)))
+        )
+    elif scan_type == "MLS":
+        target = Matrix.Rotation(
+            math.radians(90.0),
+            3,
+            Vector((0.0, 0.0, 1.0)),
+        )
+    else:
+        target = Matrix.Identity(3)
+
+    scanner_key = platform_obj.get(
+        "scannerStgs_name",
+        getattr(scene, "scannerStgs_name", ""),
+    )
+    beam_origin = get_scanner_beam_origin_rotation(scene, scanner_key)
+    return target @ beam_origin.inverted_safe()
+
+
+def reset_scanner_mount(scene, platform_obj, mount_obj=None):
+    mount_obj = mount_obj or find_scanner_mount(platform_obj)
+    if mount_obj is None:
+        return None
+
+    scan_type = platform_obj.get("platform_mode", getattr(scene, "platform_mode", "TLS"))
+    mount_obj.location = get_platform_scanner_mount_offset(scene, platform_obj)
+    mount_obj.rotation_mode = 'XYZ'
+    mount_obj.rotation_euler = scanner_mount_preset_rotation(
+        scene,
+        platform_obj,
+        scan_type,
+    ).to_euler('XYZ')
+    mount_obj.scale = (1.0, 1.0, 1.0)
+    return mount_obj
+
+
+def ensure_scanner_mount(context, platform_obj, reset=False):
+    """Create the editable scanner mount used by preview and HELIOS export."""
+    mount_obj = find_scanner_mount(platform_obj)
+    created = mount_obj is None
+    if created:
+        mount_obj = bpy.data.objects.new("Scanner Mount", None)
+        collection = (
+            platform_obj.users_collection[0]
+            if platform_obj.users_collection
+            else context.scene.collection
+        )
+        collection.objects.link(mount_obj)
+        mount_obj.parent = platform_obj
+        mount_obj.matrix_parent_inverse = Matrix.Identity(4)
+        mount_obj.empty_display_type = 'ARROWS'
+        mount_obj.empty_display_size = 0.75
+        mount_obj.show_in_front = True
+        mount_obj.lock_scale = (True, True, True)
+        mount_obj[SCANNER_MOUNT_PROP] = True
+        platform_obj[SCANNER_MOUNT_NAME_PROP] = mount_obj.name
+
+    if created or reset:
+        reset_scanner_mount(context.scene, platform_obj, mount_obj)
+    return mount_obj
+
+
+def get_scanner_mount_pose(scene, platform_obj):
+    """Return HELIOS scannerMount position and global XYZ rotations."""
+    mount_obj = find_scanner_mount(platform_obj)
+    if mount_obj is None:
+        position = get_platform_scanner_mount_offset(scene, platform_obj)
+        rotation = get_platform_scanner_mount_rotation(scene, platform_obj)
+    else:
+        position, quaternion, _scale = mount_obj.matrix_local.decompose()
+        rotation = quaternion.to_matrix()
+
+    euler = rotation.to_euler('XYZ')
+    return (
+        tuple(float(value) for value in position),
+        tuple(math.degrees(float(value)) for value in euler),
+    )
+
+
+def apply_scanner_mount_pose(mount_obj, position, rotation_degrees):
+    mount_obj.location = tuple(float(value) for value in position)
+    mount_obj.rotation_mode = 'XYZ'
+    mount_obj.rotation_euler = tuple(
+        math.radians(float(value)) for value in rotation_degrees
+    )
+    mount_obj.scale = (1.0, 1.0, 1.0)
 
 
 def parse_scanner_number_list(value):
@@ -736,7 +901,7 @@ def get_scanner_profile_info(root_path, scanner_key):
         return None
 
     scanner = get_scanner_definition(root_path, scanner_key)
-    family = "ALS" if scanner_path and "scanners_als" in scanner_path else "TLS/MLS"
+    family = get_scanner_family(scanner_key)
     name = scanner.get("name") if scanner is not None else scanner_id
     optics = scanner.get("optics") if scanner is not None else None
 
@@ -1018,6 +1183,8 @@ def apply_scanner_profile_to_scene(scene, scanner_key):
 
 def clear_scanner_fov_previews():
     """Remove all generated scanner FOV preview objects."""
+    global _SCANNER_FOV_MOUNT_SIGNATURE
+
     removed = 0
     for obj in list(bpy.data.objects):
         if obj.get(SCANNER_FOV_PREVIEW_PROP):
@@ -1027,6 +1194,7 @@ def clear_scanner_fov_previews():
                 bpy.data.meshes.remove(mesh)
             removed += 1
 
+    _SCANNER_FOV_MOUNT_SIGNATURE = None
     return removed
 
 
@@ -1053,23 +1221,28 @@ def get_scanner_fov_preview_material():
 
 def get_platform_scanner_preview_transform(platform_obj, scene=None, scanner_key=None):
     """Return scanner preview origin and attitude in Blender world coordinates."""
-    origin = platform_obj.location.copy()
-    scanner_mount_offset = get_platform_scanner_mount_offset(scene, platform_obj)
-    if (
-        scanner_mount_offset.length == 0.0
-        and (
-            platform_obj.name.lower().startswith("platform_tripod")
-            or platform_obj.get("helios_platform_placeholder")
+    mount_obj = find_scanner_mount(platform_obj)
+    if mount_obj is not None:
+        try:
+            depsgraph = bpy.context.evaluated_depsgraph_get()
+            mount_matrix = mount_obj.evaluated_get(depsgraph).matrix_world.copy()
+        except Exception:
+            mount_matrix = mount_obj.matrix_world.copy()
+    else:
+        platform_matrix = platform_obj.matrix_world.copy()
+        scanner_mount_offset = get_platform_scanner_mount_offset(scene, platform_obj)
+        scanner_mount_rotation = get_platform_scanner_mount_rotation(scene, platform_obj)
+        mount_matrix = (
+            platform_matrix
+            @ Matrix.Translation(scanner_mount_offset)
+            @ scanner_mount_rotation.to_4x4()
         )
-    ):
-        scanner_mount_offset.z = float(platform_obj.get("helios_platform_preview_height", 1.5))
 
-    platform_rotation = platform_obj.rotation_euler.to_matrix()
-    scanner_mount_rotation = get_platform_scanner_mount_rotation(scene, platform_obj)
+    orientation = mount_matrix.to_3x3().normalized()
+    origin = mount_matrix.translation
+    beam_origin_offset = get_scanner_beam_origin_offset(scene, scanner_key)
     scanner_beam_origin_rotation = get_scanner_beam_origin_rotation(scene, scanner_key)
-
-    origin += platform_rotation @ scanner_mount_offset
-    orientation = platform_rotation @ scanner_mount_rotation
+    origin += orientation @ beam_origin_offset
 
     return origin, orientation, scanner_beam_origin_rotation
 
@@ -1080,7 +1253,7 @@ def get_platform_scanner_origin(platform_obj, scene=None):
         platform_obj,
         scene,
     )
-    yaw = platform_obj.rotation_euler.z * 180.0 / math.pi
+    yaw = _orientation.to_euler('XYZ').z * 180.0 / math.pi
     return origin, yaw
 
 
@@ -1282,6 +1455,8 @@ def build_scanner_fov_mesh_data(
 
 def refresh_scanner_fov_previews(context):
     """Rebuild scanner FOV previews for visible platform objects."""
+    global _SCANNER_FOV_MOUNT_SIGNATURE
+
     scene = context.scene
     clear_scanner_fov_previews()
 
@@ -1298,6 +1473,7 @@ def refresh_scanner_fov_previews(context):
             pass
 
     for platform_obj in platform_objects:
+        ensure_scanner_mount(context, platform_obj)
         scanner_key = platform_obj.get("scannerStgs_name", scene.scannerStgs_name)
         origin, orientation_matrix, beam_origin_matrix = get_platform_scanner_preview_transform(
             platform_obj,
@@ -1326,7 +1502,40 @@ def refresh_scanner_fov_previews(context):
         context.scene.collection.objects.link(preview)
         preview.select_set(False)
 
+    _SCANNER_FOV_MOUNT_SIGNATURE = scanner_fov_mount_signature(context)
     return len(platform_objects)
+
+
+def scanner_fov_mount_signature(context):
+    signature = []
+    for platform_obj in context.view_layer.objects:
+        try:
+            if not platform_obj.visible_get():
+                continue
+        except AttributeError:
+            continue
+        if not platform_obj.name.lower().startswith("platform_"):
+            continue
+
+        mount_obj = find_scanner_mount(platform_obj)
+        if mount_obj is None:
+            continue
+        matrix_values = tuple(
+            round(float(value), 7)
+            for row in mount_obj.matrix_world
+            for value in row
+        )
+        signature.append((platform_obj.name, mount_obj.name, matrix_values))
+    return tuple(signature)
+
+
+def refresh_scanner_fov_preview_if_mount_changed(context):
+    if not getattr(context.scene, "scannerFov_preview_enabled", False):
+        return False
+    if scanner_fov_mount_signature(context) == _SCANNER_FOV_MOUNT_SIGNATURE:
+        return False
+    refresh_scanner_fov_previews(context)
+    return True
 
 
 def is_scanner_fov_preview_object(obj):

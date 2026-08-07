@@ -330,6 +330,8 @@ def apply_script_metadata(data, metadata):
             data["platform_name"] = platform_metadata["type"]
         if platform_metadata.get("speed") is not None and platform_metadata.get("mode") != "TLS":
             data["platform_speed"] = platform_metadata["speed"]
+        if isinstance(platform_metadata.get("scanner_mount"), dict):
+            data["scanner_mount"] = platform_metadata["scanner_mount"]
 
     scanner_metadata = metadata.get("scanner", {})
     if isinstance(scanner_metadata, dict):
@@ -384,6 +386,15 @@ def build_helios_script_metadata(scene, platform_objects):
     }
     if primary_platform_mode != "TLS":
         platform_metadata["speed"] = float(scene.platform_speed)
+    if platform_objects:
+        mount_position, mount_rotation = helios_utils.get_scanner_mount_pose(
+            scene,
+            platform_objects[0],
+        )
+        platform_metadata["scanner_mount"] = {
+            "position": list(mount_position),
+            "rotation_degrees": list(mount_rotation),
+        }
 
     return {
         "version": 1,
@@ -1165,6 +1176,11 @@ class ImportFromScript(PlatformImportHelpers, bpy.types.Operator, ImportHelper):
                 scene.platform_speed = float(script_data["platform_speed"])
             safe_set_enum_property(scene, "helios_platform_type", platform_name)
             apply_script_scanner_settings_to_scene(scene, script_data)
+            platform_mode = helios_utils.get_platform_scanner_mode(
+                platform_name,
+                scene.scannerStgs_name,
+            )
+            scene.platform_mode = platform_mode
             self.import_output_config(scene, script_data)
 
             imported_count, warnings = self.import_scene_part_objects(
@@ -1219,6 +1235,21 @@ class ImportFromScript(PlatformImportHelpers, bpy.types.Operator, ImportHelper):
 
             platform_obj["platform_mode"] = scene.platform_mode
             platform_obj["helios_platform_type"] = scene.helios_platform_type
+            scanner_mount = helios_utils.ensure_scanner_mount(
+                context,
+                platform_obj,
+                reset=True,
+            )
+            scanner_mount_data = script_data.get("scanner_mount") or {}
+            if (
+                scanner_mount_data.get("position") is not None
+                and scanner_mount_data.get("rotation_degrees") is not None
+            ):
+                helios_utils.apply_scanner_mount_pose(
+                    scanner_mount,
+                    scanner_mount_data["position"],
+                    scanner_mount_data["rotation_degrees"],
+                )
             bpy.ops.object.select_all(action='DESELECT')
             platform_obj.select_set(True)
             context.view_layer.objects.active = platform_obj
@@ -1283,6 +1314,11 @@ class ImportPlatformOperator(PlatformImportHelpers, bpy.types.Operator, ImportHe
         curve_obj = None
         curve_waypoints = None
 
+        scene.platform_mode = helios_utils.get_platform_scanner_mode(
+            platform_type,
+            scene.scannerStgs_name,
+        )
+
         if self.source == "CURVE":
             curve_obj = scene.trajectory_curve
             try:
@@ -1316,7 +1352,7 @@ class ImportPlatformOperator(PlatformImportHelpers, bpy.types.Operator, ImportHe
                 platform_obj = self.create_platform_placeholder(
                     context,
                     "Platform_Object",
-                    "MLS",
+                    scene.platform_mode,
                     (0.0, 0.0, 0.0),
                 )
                 # depth = 1.5
@@ -1364,6 +1400,7 @@ class ImportPlatformOperator(PlatformImportHelpers, bpy.types.Operator, ImportHe
         obj = imported_objs[0]
         obj["platform_mode"] = scene.platform_mode
         obj["helios_platform_type"] = scene.helios_platform_type
+        helios_utils.ensure_scanner_mount(context, obj, reset=True)
 
         if scene.platform_mode == 'TLS':
             # For tripod, set position directly from user input
@@ -1510,20 +1547,14 @@ class SetRotationAnglesFromSelectionOperator(bpy.types.Operator):
         scene = context.scene
         
         # 1. Validation
-        platform_objs = [
-            obj for obj in context.selected_objects
-            if "platform_" in obj.name.lower()
-            and not helios_utils.is_scanner_fov_preview_object(obj)
-        ]
-        if not platform_objs:
+        platform_obj = helios_utils.platform_object_from_object(
+            getattr(context.view_layer.objects, "active", None)
+        )
+        if platform_obj is None:
             self.report({'ERROR'}, "Select a platform object.")
             return {'CANCELLED'}
-        
-        platform_obj = platform_objs[0]
-        if platform_obj.name.lower().startswith("platform_tripod"):
-            origin = platform_obj.location+Vector((0, 0, 1.5)) # Tripod height offset
-        else:
-            origin = platform_obj.location
+
+        origin, _yaw = helios_utils.get_platform_scanner_origin(platform_obj, scene)
         targets = [
             obj for obj in context.selected_objects
             if obj != platform_obj
@@ -1632,12 +1663,9 @@ class ScannerSettingsToPlatformOperator(bpy.types.Operator):
             and not helios_utils.is_scanner_fov_preview_object(obj)
         ]
         active_obj = getattr(context.view_layer.objects, "active", None)
-        if (
-            active_obj in selected_platform_objs
-            and active_obj.name.lower().startswith("platform_")
-            and not helios_utils.is_scanner_fov_preview_object(active_obj)
-        ):
-            target_platform_objs = [active_obj]
+        active_platform = helios_utils.platform_object_from_object(active_obj)
+        if active_platform is not None:
+            target_platform_objs = [active_platform]
         else:
             target_platform_objs = selected_platform_objs
 
@@ -1647,6 +1675,7 @@ class ScannerSettingsToPlatformOperator(bpy.types.Operator):
             return {'FINISHED'}
         
         for obj in target_platform_objs:
+            previous_scanner = obj.get("scannerStgs_name")
             # Update custom properties
             try:
                 obj["waypoints"] = [list([item.co[0], item.co[1], item.co[2]]) for item in scene.waypoints]
@@ -1676,15 +1705,68 @@ class ScannerSettingsToPlatformOperator(bpy.types.Operator):
                 platform_type = "tripod"
             if not platform_type:
                 platform_type = scene.helios_platform_type
-            platform_mode = obj.get("platform_mode") or platform_mode_from_name(platform_type)
+            platform_mode = helios_utils.get_platform_scanner_mode(
+                platform_type,
+                scene.scannerStgs_name,
+            )
             obj["helios_platform_type"] = platform_type
             obj["platform_mode"] = platform_mode
             if platform_mode != "TLS":
                 obj["platform_speed"] = scene.platform_speed
+            if previous_scanner != scene.scannerStgs_name:
+                helios_utils.ensure_scanner_mount(context, obj, reset=True)
 
         if getattr(scene, "scannerFov_preview_enabled", False):
             helios_utils.refresh_scanner_fov_previews(context)
 
+        return {'FINISHED'}
+
+
+class OrientScannerMountOperator(bpy.types.Operator):
+    """Select the scanner mount for direct viewport orientation."""
+
+    bl_idname = "wm.orient_scanner_mount"
+    bl_label = "Orient Scanner"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        platform_obj = helios_utils.platform_object_from_object(
+            getattr(context.view_layer.objects, "active", None)
+        )
+        if platform_obj is None:
+            self.report({'ERROR'}, "Select a platform first.")
+            return {'CANCELLED'}
+
+        mount_obj = helios_utils.ensure_scanner_mount(context, platform_obj)
+        bpy.ops.object.select_all(action='DESELECT')
+        mount_obj.select_set(True)
+        context.view_layer.objects.active = mount_obj
+        if not context.scene.scannerFov_preview_enabled:
+            context.scene.scannerFov_preview_enabled = True
+        else:
+            helios_utils.refresh_scanner_fov_previews(context)
+        self.report({'INFO'}, "Scanner mount selected. Rotate it in the viewport.")
+        return {'FINISHED'}
+
+
+class ResetScannerMountOperator(bpy.types.Operator):
+    """Reset the scanner mount to the selected scan-type preset."""
+
+    bl_idname = "wm.reset_scanner_mount"
+    bl_label = "Reset Scanner Orientation"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        platform_obj = helios_utils.platform_object_from_object(
+            getattr(context.view_layer.objects, "active", None)
+        )
+        if platform_obj is None:
+            self.report({'ERROR'}, "Select a platform first.")
+            return {'CANCELLED'}
+
+        helios_utils.ensure_scanner_mount(context, platform_obj, reset=True)
+        if context.scene.scannerFov_preview_enabled:
+            helios_utils.refresh_scanner_fov_previews(context)
         return {'FINISHED'}
 
 
@@ -1813,6 +1895,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
             return {'CANCELLED'}
 
         try:
+            scanner_mount = snapshot_scanner_mount(context, platform_objects)
             validation_legs = [
                 snapshot_survey_leg(platform_object, scene)
                 for platform_object in platform_objects
@@ -1821,6 +1904,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 types_of_scanners_to_import[0],
                 types_of_platforms_to_import[0],
                 validation_legs,
+                scanner_mount=scanner_mount,
             )
         except Exception as exc:
             self.report({'ERROR'}, f"HELIOS validation failed: {exc}")
@@ -1832,6 +1916,12 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
         os.makedirs(survey_dir, exist_ok=True)
         export_dir = survey_dir
         scene.script_path = os.path.join(survey_dir, f"helios_survey_{now}.py")
+        platform_path = os.path.join(survey_dir, "platform.xml")
+        try:
+            helios_memory.write_platform_xml(platform_path, scanner_mount)
+        except Exception as exc:
+            self.report({'ERROR'}, f"Could not export scanner mount: {exc}")
+            return {'CANCELLED'}
 
         trajectory_paths_by_platform = {}
         trajectory_sample_counts = {}
@@ -1868,11 +1958,15 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 script_file.write("import helios\n")
                 script_file.write("from helios.settings import OutputFormat, LogVerbosity\n\n")
                 script_file.write("from helios.scanner import scanner_from_name\n")
-                script_file.write("from helios.platforms import platform_from_name\n\n")
 
                 script_file.write("# Add platform and scanner\n")
                 script_file.write("scanner = scanner_from_name(\"{}\")\n".format(types_of_scanners_to_import[0]))
-                script_file.write("platform = platform_from_name(\"{}\")\n\n".format(types_of_platforms_to_import[0]))
+                script_file.write("platform_file = {!r}\n".format(platform_path))
+                script_file.write("platform_id = \"helios_builder_platform\"\n")
+                script_file.write("platform = helios.Platform.from_xml(\n")
+                script_file.write("    platform_file=platform_file,\n")
+                script_file.write("    platform_id=platform_id,\n")
+                script_file.write(")\n\n")
                 
                 script_file.write("# Import scene\n")
                 script_file.write("scene = helios.StaticScene(scene_parts=[\n")
@@ -1990,8 +2084,6 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                         script_file.write("        yawIndex=3,\n")
                         script_file.write("    )\n")
 
-                        script_file.write("from helios.platforms import PLATFORM_REGISTRY\n")
-                        script_file.write("platform_file, platform_id = PLATFORM_REGISTRY[\"{}\"]\n".format(types_of_platforms_to_import[0]))
                         script_file.write("platform = helios.Platform.load_interpolate_platform(\n")
                         script_file.write("    trajectory=trajectory,\n")
                         script_file.write("    platform_file=platform_file,\n")
@@ -2162,6 +2254,51 @@ def snapshot_blender_mesh(obj, depsgraph):
 
 def _platform_setting(platform_object, scene, key, fallback=0.0):
     return platform_object.get(key, getattr(scene, key, fallback))
+
+
+def snapshot_scanner_mount(context, platform_objects):
+    snapshots = []
+    for platform_object in platform_objects:
+        helios_utils.ensure_scanner_mount(context, platform_object)
+        position, rotation_degrees = helios_utils.get_scanner_mount_pose(
+            context.scene,
+            platform_object,
+        )
+        platform_definition = helios_utils.get_platform_definition(
+            context.scene.helios_root,
+            platform_object.get(
+                "helios_platform_type",
+                context.scene.helios_platform_type,
+            ),
+        )
+        platform_type = (
+            platform_definition.get("type")
+            if platform_definition is not None
+            else "static"
+        )
+        snapshots.append(
+            helios_memory.ScannerMountSnapshot(
+                position=position,
+                rotation_degrees=rotation_degrees,
+                platform_type=platform_type,
+            )
+        )
+
+    reference = snapshots[0]
+    for snapshot in snapshots[1:]:
+        if (
+            snapshot.platform_type != reference.platform_type
+            or not np.allclose(snapshot.position, reference.position, atol=1e-6)
+            or not np.allclose(
+                snapshot.rotation_degrees,
+                reference.rotation_degrees,
+                atol=1e-6,
+            )
+        ):
+            raise ValueError(
+                "All visible scan positions must use the same scanner mount."
+            )
+    return reference
 
 
 def snapshot_survey_leg(platform_object, scene):
@@ -2341,6 +2478,7 @@ class RunHeliosDirectOperator(bpy.types.Operator):
             return {'CANCELLED'}
 
         try:
+            scanner_mount = snapshot_scanner_mount(context, platform_objects)
             legs = [
                 snapshot_survey_leg(platform_object, context.scene)
                 for platform_object in platform_objects
@@ -2349,6 +2487,7 @@ class RunHeliosDirectOperator(bpy.types.Operator):
                 next(iter(scanner_names)),
                 next(iter(platform_names)),
                 legs,
+                scanner_mount=scanner_mount,
             )
         except Exception as exc:
             self.report({'ERROR'}, f"HELIOS validation failed: {exc}")
@@ -2374,6 +2513,7 @@ class RunHeliosDirectOperator(bpy.types.Operator):
             output_dir=output_dir,
             output_format=context.scene.format_dropdown,
             verbosity=context.scene.verbosity_dropdown,
+            scanner_mount=scanner_mount,
         )
         update_direct_run_state(
             running=True,

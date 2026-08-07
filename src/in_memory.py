@@ -1,5 +1,7 @@
 from dataclasses import dataclass, field
 from pathlib import Path
+from tempfile import TemporaryDirectory
+import xml.etree.ElementTree as ET
 
 import numpy as np
 
@@ -43,6 +45,13 @@ class LegSnapshot:
 
 
 @dataclass
+class ScannerMountSnapshot:
+    position: tuple
+    rotation_degrees: tuple
+    platform_type: str
+
+
+@dataclass
 class SurveySnapshot:
     scanner_name: str
     platform_name: str
@@ -51,6 +60,7 @@ class SurveySnapshot:
     output_dir: str
     output_format: str
     verbosity: str
+    scanner_mount: ScannerMountSnapshot | None = None
 
 
 @dataclass
@@ -178,7 +188,64 @@ def _build_scanner_settings(leg):
     return helios.ScannerSettings(**parameters)
 
 
-def _build_survey(scanner_name, platform_name, legs, scene=None):
+def write_platform_xml(path, scanner_mount, platform_id="helios_builder_platform"):
+    """Write a minimal HELIOS platform containing the Blender scanner mount."""
+    root = ET.Element("document")
+    platform = ET.SubElement(
+        root,
+        "platform",
+        {
+            "id": platform_id,
+            "name": "HELIOS Builder Platform",
+            "type": scanner_mount.platform_type,
+        },
+    )
+    position = scanner_mount.position
+    mount = ET.SubElement(
+        platform,
+        "scannerMount",
+        {
+            "x": f"{position[0]:.12g}",
+            "y": f"{position[1]:.12g}",
+            "z": f"{position[2]:.12g}",
+            "rotations": "global",
+        },
+    )
+    for axis, angle in zip("xyz", scanner_mount.rotation_degrees):
+        ET.SubElement(
+            mount,
+            "rot",
+            {"axis": axis, "angle_deg": f"{angle:.12g}"},
+        )
+
+    tree = ET.ElementTree(root)
+    ET.indent(tree, space="    ")
+    tree.write(path, encoding="utf-8", xml_declaration=True)
+    return Path(path)
+
+
+def _load_platform(platform_name, scanner_mount):
+    import helios
+
+    if scanner_mount is None:
+        return helios.platform_from_name(platform_name)
+
+    with TemporaryDirectory(prefix="helios_builder_platform_") as temp_dir:
+        platform_path = Path(temp_dir) / "platform.xml"
+        write_platform_xml(platform_path, scanner_mount)
+        return helios.Platform.from_xml(
+            platform_file=platform_path,
+            platform_id="helios_builder_platform",
+        )
+
+
+def _build_survey(
+    scanner_name,
+    platform_name,
+    legs,
+    scene=None,
+    scanner_mount=None,
+):
     import helios
 
     if scene is None:
@@ -186,7 +253,7 @@ def _build_survey(scanner_name, platform_name, legs, scene=None):
 
     survey = helios.Survey(
         scanner=helios.scanner_from_name(scanner_name),
-        platform=helios.platform_from_name(platform_name),
+        platform=_load_platform(platform_name, scanner_mount),
         scene=scene,
     )
     for leg in legs:
@@ -203,11 +270,21 @@ def _build_survey(scanner_name, platform_name, legs, scene=None):
     return survey
 
 
-def validate_survey_configuration(scanner_name, platform_name, legs):
+def validate_survey_configuration(
+    scanner_name,
+    platform_name,
+    legs,
+    scanner_mount=None,
+):
     """Run HELIOS's preflight checks without finalizing or running a scene."""
     from helios.utils import check_integrate_survey_and_legs
 
-    survey = _build_survey(scanner_name, platform_name, legs)
+    survey = _build_survey(
+        scanner_name,
+        platform_name,
+        legs,
+        scanner_mount=scanner_mount,
+    )
     check_integrate_survey_and_legs(survey)
 
     # HELIOS currently checks this only when SurveyPlayback starts.
@@ -236,6 +313,7 @@ def run_survey(snapshot):
         snapshot.platform_name,
         snapshot.legs,
         scene=scene,
+        scanner_mount=snapshot.scanner_mount,
     )
 
     output_dir = Path(snapshot.output_dir)

@@ -126,6 +126,12 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
         has_fixed_cone = get_conic_fov_half_angle(scene) is not None
 
         col.separator()
+        col.label(text="Mount orientation:")
+        row = col.row(align=True)
+        row.operator(OrientScannerMountOperator.bl_idname, text="Orient Scanner")
+        row.operator(ResetScannerMountOperator.bl_idname, text="Reset")
+
+        col.separator()
         col.label(text="Horizontal orientation:")
 
         row = col.row(align=True)
