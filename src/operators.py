@@ -1594,15 +1594,6 @@ class SetRotationAnglesFromSelectionOperator(bpy.types.Operator):
         # 3. Translate w.r.t. platform origin
         coords -= origin
 
-        # 4. Convert to spherical/angular coordinates (vectorized)
-        # horizontal angles with counte clockwise -> 0 at +Y
-        h_angles = np.degrees(np.arctan2(-coords[:, 0], coords[:, 1])) % 360
-        
-        # vertical angles (angle from XY plane)
-        # dist_2d = sqrt(x^2 + y^2)
-        dist_2d = np.linalg.norm(coords[:, :2], axis=1)
-        v_angles = np.degrees(np.arctan2(coords[:, 2], dist_2d))
-
         fixed_cone_half_angle = helios_utils.get_fixed_cone_half_angle(scene)
         if fixed_cone_half_angle is not None:
             target_center = (np.min(coords, axis=0) + np.max(coords, axis=0)) / 2.0
@@ -1621,6 +1612,30 @@ class SetRotationAnglesFromSelectionOperator(bpy.types.Operator):
                 helios_utils.refresh_scanner_fov_previews(context)
             self.report({'INFO'}, "Scanner mount aimed at selection.")
             return {'FINISHED'}
+
+        mount_obj = helios_utils.find_scanner_mount(platform_obj)
+        if mount_obj is not None:
+            _position, actual_quaternion, _scale = mount_obj.matrix_local.decompose()
+            actual_rotation = actual_quaternion.to_matrix()
+            default_rotation = helios_utils.scanner_mount_preset_rotation(
+                scene,
+                platform_obj,
+                platform_obj.get("platform_mode", scene.platform_mode),
+            )
+            platform_rotation = platform_obj.matrix_world.to_3x3().normalized()
+            angle_reference = (
+                platform_rotation
+                @ default_rotation
+                @ actual_rotation.inverted_safe()
+                @ platform_rotation.inverted_safe()
+            )
+            coords = coords @ np.asarray(angle_reference).T
+
+        # 4. Convert mount-relative vectors to HELIOS scanner angles.
+        # Horizontal angles are counter-clockwise with 0 at +Y.
+        h_angles = np.degrees(np.arctan2(-coords[:, 0], coords[:, 1])) % 360
+        dist_2d = np.linalg.norm(coords[:, :2], axis=1)
+        v_angles = np.degrees(np.arctan2(coords[:, 2], dist_2d))
 
         # 5. calculate horizontal range
         h_angles.sort()
@@ -1735,25 +1750,74 @@ class OrientScannerMountOperator(bpy.types.Operator):
     bl_idname = "wm.orient_scanner_mount"
     bl_label = "Orient Mount"
     bl_options = {'REGISTER', 'UNDO'}
+    mount_name: StringProperty(options={'HIDDEN'})
+
+    def finish_orientation(self, context):
+        try:
+            bpy.ops.wm.tool_set_by_id(
+                name="builtin.select_box",
+                space_type='VIEW_3D',
+            )
+        except RuntimeError:
+            pass
+
+        screen = getattr(context, "screen", None)
+        if screen is not None:
+            for area in screen.areas:
+                if area.type != 'VIEW_3D':
+                    continue
+                area.spaces.active.show_gizmo_object_rotate = False
+                area.tag_redraw()
+
+    def modal(self, context, event):
+        mount_obj = bpy.data.objects.get(self.mount_name)
+        active_obj = getattr(context.view_layer.objects, "active", None)
+        if event.type in {'RET', 'NUMPAD_ENTER', 'ESC'} or active_obj != mount_obj:
+            self.finish_orientation(context)
+            return {'FINISHED'}
+        return {'PASS_THROUGH'}
 
     def execute(self, context):
+        active_obj = getattr(context.view_layer.objects, "active", None)
         platform_obj = helios_utils.platform_object_from_object(
-            getattr(context.view_layer.objects, "active", None)
+            active_obj
         )
+        if platform_obj is None:
+            for selected_obj in context.selected_objects:
+                platform_obj = helios_utils.platform_object_from_object(selected_obj)
+                if platform_obj is not None:
+                    break
         if platform_obj is None:
             self.report({'ERROR'}, "Select a platform first.")
             return {'CANCELLED'}
 
         mount_obj = helios_utils.ensure_scanner_mount(context, platform_obj)
+        space = getattr(context, "space_data", None)
         bpy.ops.object.select_all(action='DESELECT')
         mount_obj.select_set(True)
         context.view_layer.objects.active = mount_obj
+
+        if space is not None and space.type == 'VIEW_3D':
+            space.show_gizmo = True
+            space.show_gizmo_tool = True
+        try:
+            bpy.ops.wm.tool_set_by_id(
+                name="builtin.rotate",
+                space_type='VIEW_3D',
+            )
+        except RuntimeError:
+            pass
+
         if not context.scene.scannerFov_preview_enabled:
             context.scene.scannerFov_preview_enabled = True
         else:
             helios_utils.refresh_scanner_fov_previews(context)
-        self.report({'INFO'}, "Scanner mount selected. Rotate it in the viewport.")
-        return {'FINISHED'}
+        if context.area is not None:
+            context.area.tag_redraw()
+        self.mount_name = mount_obj.name
+        context.window_manager.modal_handler_add(self)
+        self.report({'INFO'}, "Scanner mount ready for rotation.")
+        return {'RUNNING_MODAL'}
 
 
 class ResetScannerMountOperator(bpy.types.Operator):

@@ -587,7 +587,7 @@ def register():
     scene.scannerStgs_vertical_res = FloatProperty(name="Vertical Resolution", default=get_scanner_setting_default("vertical_resolution", 0.0), update=update_scanner_settings, precision=4, description="Targeted resolution in degrees within the scan plane. Setting this will overwrite the 'Scan Frequency' value")
     scene.scannerStgs_horizontal_res = FloatProperty(name="Horizontal Resolution", default=get_scanner_setting_default("horizontal_resolution", 0.0), update=update_scanner_settings, precision=4, description= "Targeted resolution in degrees in the direction of the head rotation (for static platforms). Setting this will overwrite the 'Head Rotation' value")
     scene.scannerFov_preview_enabled = BoolProperty(name="Show FOV Preview", default=False, update=update_scanner_fov_preview, description="Display a non-rendered preview of the current scanner field of view for visible platforms.")
-    scene.scannerFov_preview_range = FloatProperty(name="FOV Preview Range", default=20.0, min=0.1, update=update_scanner_fov_preview, description="Distance in meters used to draw the scanner field-of-view preview.")
+    scene.scannerFov_preview_range = FloatProperty(name="FOV Preview Range", default=5.0, min=0.1, update=update_scanner_fov_preview, description="Distance in meters used to draw the scanner field-of-view preview.")
 
     scene.scannerStgs_name = EnumProperty(
         name="Predefined Scanners",
