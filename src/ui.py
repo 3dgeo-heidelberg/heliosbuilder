@@ -1,4 +1,5 @@
 import bpy
+import os
 import sys
 import time
 from .operators import *
@@ -500,7 +501,19 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
         elif state["status"] == "Completed":
             layout.label(text="Simulation completed", icon='CHECKMARK')
             if state["result"]:
-                layout.label(text=state["result"][:120])
+                result_path = state["result"]
+                result_extension = os.path.splitext(result_path)[1].lower()
+                output_folder = (
+                    os.path.dirname(result_path)
+                    if result_extension in {".las", ".laz", ".xyz"}
+                    else result_path
+                )
+                open_folder = layout.operator(
+                    "wm.path_open",
+                    text=result_path[:120],
+                    icon='FILE_FOLDER',
+                )
+                open_folder.filepath = output_folder
         elif state["status"] == "Failed":
             layout.label(text="Simulation failed; see console", icon='ERROR')
             error_lines = [line for line in state["error"].splitlines() if line.strip()]
