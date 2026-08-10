@@ -61,6 +61,7 @@ class SurveySnapshot:
     output_format: str
     verbosity: str
     scanner_mount: ScannerMountSnapshot | None = None
+    trajectory: np.ndarray | None = None
 
 
 @dataclass
@@ -224,15 +225,40 @@ def write_platform_xml(path, scanner_mount, platform_id="helios_builder_platform
     return Path(path)
 
 
-def _load_platform(platform_name, scanner_mount):
+def _trajectory_time_bounds(trajectory):
+    if trajectory is None:
+        return None
+    if len(trajectory) < 2:
+        raise ValueError("A moving platform trajectory requires at least two samples.")
+
+    times = np.asarray(trajectory["t"], dtype=np.float64)
+    if not np.all(np.isfinite(times)):
+        raise ValueError("The platform trajectory contains invalid times.")
+    if np.any(np.diff(times) <= 0.0):
+        raise ValueError("Platform trajectory times must be strictly increasing.")
+    return float(times[0]), float(times[-1])
+
+
+def _load_platform(platform_name, scanner_mount, trajectory=None):
     import helios
 
     if scanner_mount is None:
+        if trajectory is not None:
+            raise ValueError(
+                "An interpolated platform requires a scanner mount definition."
+            )
         return helios.platform_from_name(platform_name)
 
     with TemporaryDirectory(prefix="helios_builder_platform_") as temp_dir:
         platform_path = Path(temp_dir) / "platform.xml"
         write_platform_xml(platform_path, scanner_mount)
+        if trajectory is not None:
+            return helios.Platform.load_interpolate_platform(
+                trajectory=trajectory,
+                platform_file=platform_path,
+                platform_id="helios_builder_platform",
+                is_roll_pitch_yaw_in_radians=False,
+            )
         return helios.Platform.from_xml(
             platform_file=platform_path,
             platform_id="helios_builder_platform",
@@ -245,17 +271,32 @@ def _build_survey(
     legs,
     scene=None,
     scanner_mount=None,
+    trajectory=None,
 ):
     import helios
 
     if scene is None:
         scene = helios.StaticScene()
 
+    trajectory_time_bounds = _trajectory_time_bounds(trajectory)
     survey = helios.Survey(
         scanner=helios.scanner_from_name(scanner_name),
-        platform=_load_platform(platform_name, scanner_mount),
+        platform=_load_platform(platform_name, scanner_mount, trajectory),
         scene=scene,
     )
+
+    if trajectory_time_bounds is not None:
+        if len(legs) != 1:
+            raise ValueError("An interpolated survey requires exactly one moving platform.")
+        survey.add_leg(
+            scanner_settings=_build_scanner_settings(legs[0]),
+            trajectory_settings=helios.TrajectorySettings(
+                start_time=trajectory_time_bounds[0],
+                end_time=trajectory_time_bounds[1],
+            ),
+        )
+        return survey
+
     for leg in legs:
         leg_parameters = {
             "scanner_settings": _build_scanner_settings(leg),
@@ -275,6 +316,7 @@ def validate_survey_configuration(
     platform_name,
     legs,
     scanner_mount=None,
+    trajectory=None,
 ):
     """Run HELIOS's preflight checks without finalizing or running a scene."""
     from helios.utils import check_integrate_survey_and_legs
@@ -284,6 +326,7 @@ def validate_survey_configuration(
         platform_name,
         legs,
         scanner_mount=scanner_mount,
+        trajectory=trajectory,
     )
     check_integrate_survey_and_legs(survey)
 
@@ -314,6 +357,7 @@ def run_survey(snapshot):
         snapshot.legs,
         scene=scene,
         scanner_mount=snapshot.scanner_mount,
+        trajectory=snapshot.trajectory,
     )
 
     output_dir = Path(snapshot.output_dir)

@@ -457,6 +457,7 @@ def addon_classes():
         WaypointItem,
         HELIOSAddonPreferences,
         ImportHeliosRootFolder,
+        OpenHeliosOutputFolderOperator,
         ImportSceneOperator,
         ImportFromScript,
         ImportPlatformOperator,

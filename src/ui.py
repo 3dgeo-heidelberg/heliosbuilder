@@ -237,6 +237,8 @@ class HELIOS_Platform_SubPanel(bpy.types.Panel):
             op_text.source = "STATIC"
         else:# "LINEARPATH" in scene.helios_platform_type:
             col = layout.column(align=True)
+
+            # To select speed for the platform movement along the trajectory
             row = col.row(align=True)
             row.enabled = scene.helios_platform_type not in {"vehicle_linearpath", "copter_linearpath"}
             row_split = row.split(factor=0.9, align=True)
@@ -244,20 +246,36 @@ class HELIOS_Platform_SubPanel(bpy.types.Panel):
             left_side.prop(scene, "platform_speed", text="Speed")
             row_split.label(text="m/s")
 
-            col = layout.column(align=True)
+            # To import the trajectory file and execute the animation
             row = col.row(align=True)
-            row_split = row.split(factor=0.45, align=True)
-            left_side = row_split.row(align=True)
-            left_side.label(text="Input waypoints:")
-            # The button to import the trajectory file and execute the animation
-            op_file = row_split.operator(ImportPlatformOperator.bl_idname, text="File", icon='FILE_FOLDER')
+            # Fixed-width label
+            label_col = row.row(align=True)
+            label_col.ui_units_x = 6.0
+            label_col.alignment = 'LEFT'
+            label_col.label(text="Input waypoints:")
+            # Stretch to fill remaining space
+            op_col = row.row(align=True)
+            op_col.alignment = 'EXPAND'
+            op_file = op_col.operator(
+                ImportPlatformOperator.bl_idname,
+                text="File",
+                icon='FILE_FOLDER',
+            )
             op_file.source = "WAYPOINTS_FILE"
 
+            # To select a curve object in the scene and use it as the trajectory
             row = col.row(align=True)
-            row.prop(scene, "trajectory_curve", text="Curve")
+            # Fixed-width label
+            label_col = row.row(align=True)
+            label_col.ui_units_x = 6.0
+            label_col.alignment = 'LEFT'
+            label_col.label(text="Curve:")
+            # Stretch to fill remaining space
+            prop_col = row.row(align=True)
+            prop_col.prop(scene, "trajectory_curve", text="")
             op_curve = row.operator(
                 ImportPlatformOperator.bl_idname,
-                text="Add",
+                text="Select",
                 icon='CURVE_DATA',
             )
             op_curve.source = "CURVE"
@@ -509,11 +527,11 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
                     else result_path
                 )
                 open_folder = layout.operator(
-                    "wm.path_open",
+                    OpenHeliosOutputFolderOperator.bl_idname,
                     text=result_path[:120],
                     icon='FILE_FOLDER',
                 )
-                open_folder.filepath = output_folder
+                open_folder.directory = output_folder
         elif state["status"] == "Failed":
             layout.label(text="Simulation failed; see console", icon='ERROR')
             error_lines = [line for line in state["error"].splitlines() if line.strip()]

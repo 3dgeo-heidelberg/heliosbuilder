@@ -54,6 +54,14 @@ HELIOS_OBJECT_SETTINGS_KEY = "__all__"
 _ENUM_ITEM_CACHE = {}
 _SCANNER_FOV_MOUNT_SIGNATURE = None
 SUPPORTED_PLATFORM_KEYS = ("tripod", "simple_linearpath")
+LIVOX_FOV_HALF_ANGLES = {
+    "livox_mid40": (19.2, 19.2),
+    "livox_mid70": (35.2, 35.2),
+    "livox_mid70_als": (35.2, 35.2),
+    "livox_mid100": (49.2, 19.2),
+    # The ALS profile rotates the three Mid-100 channels around local X.
+    "livox_mid100_als": (19.2, 49.2),
+}
 
 _BBOX_QUERY_SCRIPT = """
 import json
@@ -927,7 +935,12 @@ def optics_uses_fixed_cone(optics_type):
 
 def get_fixed_cone_half_angle(scene, scanner_key=None):
     """Return the scanner XML half-angle for fixed cone-like deflectors."""
-    scanner = get_scanner_definition(scene.helios_root, scanner_key or scene.scannerStgs_name)
+    scanner_key = scanner_key or scene.scannerStgs_name
+    effective_half_angles = LIVOX_FOV_HALF_ANGLES.get(scanner_key)
+    if effective_half_angles is not None:
+        return max(effective_half_angles)
+
+    scanner = get_scanner_definition(scene.helios_root, scanner_key)
     optics = get_scanner_optics_type(scene, scanner_key)
     if not optics:
         return None
@@ -947,6 +960,19 @@ def get_fixed_cone_half_angle(scene, scanner_key=None):
             return max(angles)
 
     return None
+
+
+def get_fixed_cone_half_angles(scene, scanner_key=None):
+    """Return horizontal and vertical half-angles for a fixed FOV preview."""
+    scanner_key = scanner_key or scene.scannerStgs_name
+    effective_half_angles = LIVOX_FOV_HALF_ANGLES.get(scanner_key)
+    if effective_half_angles is not None:
+        return effective_half_angles
+
+    half_angle = get_fixed_cone_half_angle(scene, scanner_key)
+    if half_angle is None:
+        return None
+    return half_angle, half_angle
 
 
 def platform_mode_for_fov_preview(scene, platform_obj=None):
@@ -1328,7 +1354,12 @@ def build_fixed_cone_scanner_fov_mesh_data(
 ):
     """Create a fixed conical FOV preview."""
     distance = max(0.1, scene.scannerFov_preview_range)
-    half_angle = min(89.0, max(0.1, half_angle))
+    if isinstance(half_angle, (tuple, list)):
+        horizontal_half_angle, vertical_half_angle = half_angle
+    else:
+        horizontal_half_angle = vertical_half_angle = half_angle
+    horizontal_half_angle = min(89.0, max(0.1, horizontal_half_angle))
+    vertical_half_angle = min(89.0, max(0.1, vertical_half_angle))
     if use_scanner_center_angles:
         axis = scanner_direction_from_angles(
             scene.scannerStgs_rotation_start_angle,
@@ -1343,15 +1374,16 @@ def build_fixed_cone_scanner_fov_mesh_data(
             @ beam_origin_matrix
             @ Vector((0.0, 1.0, 0.0))
         ).normalized()
-    base_center = origin + axis * (distance * math.cos(math.radians(half_angle)))
-    radius = distance * math.sin(math.radians(half_angle))
 
-    reference = Vector((0.0, 0.0, 1.0))
-    if abs(axis.dot(reference)) > 0.98:
-        reference = Vector((1.0, 0.0, 0.0))
-
-    tangent = axis.cross(reference).normalized()
-    bitangent = axis.cross(tangent).normalized()
+    scanner_rotation = orientation_matrix @ beam_origin_matrix
+    tangent = scanner_rotation @ Vector((1.0, 0.0, 0.0))
+    tangent -= tangent.dot(axis) * axis
+    if tangent.length_squared < 1e-12:
+        tangent = axis.cross(Vector((0.0, 0.0, 1.0)))
+    tangent.normalize()
+    bitangent = tangent.cross(axis).normalized()
+    horizontal_tangent = math.tan(math.radians(horizontal_half_angle))
+    vertical_tangent = math.tan(math.radians(vertical_half_angle))
     segment_count = 72
     vertices = [tuple(origin)]
     edges = []
@@ -1359,9 +1391,12 @@ def build_fixed_cone_scanner_fov_mesh_data(
 
     for index in range(segment_count):
         angle = 2.0 * math.pi * index / segment_count
-        rim_point = base_center + radius * (
-            math.cos(angle) * tangent + math.sin(angle) * bitangent
-        )
+        direction = (
+            axis
+            + horizontal_tangent * math.cos(angle) * tangent
+            + vertical_tangent * math.sin(angle) * bitangent
+        ).normalized()
+        rim_point = origin + distance * direction
         vertices.append(tuple(rim_point))
 
     for index in range(segment_count):
@@ -1384,10 +1419,10 @@ def build_scanner_fov_mesh_data(
     platform_obj=None,
 ):
     """Create vertices, edges, and faces for the current scanner FOV preview."""
-    fixed_cone_half_angle = get_fixed_cone_half_angle(scene, scanner_key)
+    fixed_cone_half_angles = get_fixed_cone_half_angles(scene, scanner_key)
     conic_fov_half_angle = (
-        fixed_cone_half_angle
-        if fixed_cone_half_angle is not None
+        fixed_cone_half_angles
+        if fixed_cone_half_angles is not None
         else get_conic_fov_half_angle(scene, platform_obj, scanner_key)
     )
     if conic_fov_half_angle is not None:
@@ -1398,7 +1433,7 @@ def build_scanner_fov_mesh_data(
             beam_origin_matrix,
             conic_fov_half_angle,
             scanner_key,
-            use_scanner_center_angles=fixed_cone_half_angle is None,
+            use_scanner_center_angles=fixed_cone_half_angles is None,
         )
 
     distance = max(0.1, scene.scannerFov_preview_range)

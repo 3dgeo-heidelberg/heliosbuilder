@@ -6,6 +6,8 @@ import bpy
 import csv
 import math
 import numpy as np
+import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -60,6 +62,43 @@ _DIRECT_RUN_STATE = {
 def absolute_blender_path(path, fallback=""):
     """Resolve Blender-relative and ordinary relative paths absolutely."""
     return os.path.abspath(bpy.path.abspath(path or fallback))
+
+
+def external_app_environment():
+    """Return an environment without Blender's active Python installation."""
+    environment = os.environ.copy()
+    conda_prefixes = [environment.get("CONDA_PREFIX")]
+    conda_executable = environment.get("CONDA_EXE")
+    if conda_executable:
+        conda_prefixes.append(os.path.dirname(os.path.dirname(conda_executable)))
+    conda_prefixes = [
+        os.path.abspath(prefix)
+        for prefix in conda_prefixes
+        if prefix
+    ]
+
+    path_entries = environment.get("PATH", "").split(os.pathsep)
+    environment["PATH"] = os.pathsep.join(
+        entry
+        for entry in path_entries
+        if entry and not any(
+            os.path.abspath(entry).startswith(prefix + os.sep)
+            for prefix in conda_prefixes
+        )
+    )
+
+    for key in tuple(environment):
+        if key.startswith(("CONDA_", "PYTHON")) or key in {
+            "_CE_CONDA",
+            "_CE_M",
+            "LD_LIBRARY_PATH",
+            "QT_PLUGIN_PATH",
+            "QML2_IMPORT_PATH",
+            "VIRTUAL_ENV",
+            "VIRTUAL_ENV_PROMPT",
+        }:
+            environment.pop(key, None)
+    return environment
 
 
 def get_direct_run_state():
@@ -629,6 +668,41 @@ class ImportHeliosRootFolder(bpy.types.Operator, ImportHelper):
         helios_utils.set_persisted_helios_root(context, self.directory)
         self.report({'INFO'}, f"Output directory set to: {self.directory}")
         return {'FINISHED'}
+
+
+class OpenHeliosOutputFolderOperator(bpy.types.Operator):
+    """Open a survey result without leaking Blender's Python environment."""
+
+    bl_idname = "wm.open_helios_output_folder"
+    bl_label = "Open Output Folder"
+    bl_options = {'INTERNAL'}
+
+    directory: StringProperty(subtype='DIR_PATH')
+
+    def execute(self, context):
+        directory = absolute_blender_path(self.directory)
+        if not os.path.isdir(directory):
+            self.report({'ERROR'}, f"Output folder not found: {directory}")
+            return {'CANCELLED'}
+
+        if sys.platform == "darwin":
+            command = ["open", directory]
+        elif os.name == "nt":
+            command = ["explorer.exe", directory]
+        else:
+            command = ["xdg-open", directory]
+
+        try:
+            subprocess.Popen(
+                command,
+                env=external_app_environment(),
+                start_new_session=True,
+            )
+        except OSError as exc:
+            self.report({'ERROR'}, f"Could not open output folder: {exc}")
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
 
 class ImportSceneOperator(bpy.types.Operator, ImportHelper):
     """
@@ -2548,10 +2622,41 @@ class RunHeliosDirectOperator(bpy.types.Operator):
             platform_object.get("platform_mode", "TLS")
             for platform_object in platform_objects
         }
-        if platform_modes != {"TLS"}:
+        if len(platform_modes) != 1:
             self.report(
                 {'ERROR'},
-                "The first in-memory runner supports static TLS platforms only.",
+                "All visible platforms must use the same survey mode.",
+            )
+            return {'CANCELLED'}
+
+        platform_mode = next(iter(platform_modes))
+        trajectory = None
+        if platform_mode in {"MLS", "ALS"}:
+            if len(platform_objects) != 1:
+                self.report(
+                    {'ERROR'},
+                    "Run supports exactly one visible MLS or ALS platform.",
+                )
+                return {'CANCELLED'}
+            platform_object = platform_objects[0]
+            if helios_utils.get_object_animation_frame_range(platform_object) is None:
+                self.report(
+                    {'ERROR'},
+                    "The MLS or ALS platform must have an animated trajectory.",
+                )
+                return {'CANCELLED'}
+            try:
+                trajectory = helios_utils.sample_platform_animation_trajectory(
+                    context.scene,
+                    platform_object,
+                )
+            except Exception as exc:
+                self.report({'ERROR'}, f"Could not sample platform trajectory: {exc}")
+                return {'CANCELLED'}
+        elif platform_mode != "TLS":
+            self.report(
+                {'ERROR'},
+                "Run currently supports TLS, MLS, and ALS platforms.",
             )
             return {'CANCELLED'}
 
@@ -2584,6 +2689,7 @@ class RunHeliosDirectOperator(bpy.types.Operator):
                 next(iter(platform_names)),
                 legs,
                 scanner_mount=scanner_mount,
+                trajectory=trajectory,
             )
         except Exception as exc:
             self.report({'ERROR'}, f"HELIOS validation failed: {exc}")
@@ -2610,6 +2716,7 @@ class RunHeliosDirectOperator(bpy.types.Operator):
             output_format=context.scene.format_dropdown,
             verbosity=context.scene.verbosity_dropdown,
             scanner_mount=scanner_mount,
+            trajectory=trajectory,
         )
         update_direct_run_state(
             running=True,
