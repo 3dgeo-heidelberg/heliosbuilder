@@ -1646,8 +1646,10 @@ class SetRotationAnglesFromSelectionOperator(bpy.types.Operator):
             return {'CANCELLED'}
 
         all_coords = []
+        all_edge_midpoints = []
+        fixed_cone_half_angle = helios_utils.get_fixed_cone_half_angle(scene)
 
-        # 2. Extract all world-space Vertices
+        # 2. Extract all world-space vertices and edge midpoints.
         for obj in targets:
             mesh = obj.data
             # Get local coordinates
@@ -1660,15 +1662,32 @@ class SetRotationAnglesFromSelectionOperator(bpy.types.Operator):
             # Add w-component for matrix math: 4D homogeneous coordinates (x, y, z, w)
             homog_verts = np.c_[verts, np.ones(verts.shape[0])]
             world_verts = homog_verts @ matrix.T
-            all_coords.append(world_verts[:, :3])
+            world_coords = world_verts[:, :3]
+            all_coords.append(world_coords)
+
+            # A sparse wall may have its most extreme vertical angle halfway
+            # along its top or bottom edge rather than at a corner vertex.
+            if fixed_cone_half_angle is None and len(mesh.edges) > 0:
+                edge_vertices = np.empty(len(mesh.edges) * 2, dtype=np.int32)
+                mesh.edges.foreach_get('vertices', edge_vertices)
+                edge_vertices = edge_vertices.reshape((-1, 2))
+                all_edge_midpoints.append(
+                    (world_coords[edge_vertices[:, 0]] + world_coords[edge_vertices[:, 1]])
+                    * 0.5
+                )
 
         # Flatten into one large (N, 3) array
         coords = np.vstack(all_coords)
+        edge_midpoints = (
+            np.vstack(all_edge_midpoints)
+            if all_edge_midpoints
+            else np.empty((0, 3), dtype=coords.dtype)
+        )
 
         # 3. Translate w.r.t. platform origin
         coords -= origin
+        edge_midpoints -= origin
 
-        fixed_cone_half_angle = helios_utils.get_fixed_cone_half_angle(scene)
         if fixed_cone_half_angle is not None:
             target_center = (np.min(coords, axis=0) + np.max(coords, axis=0)) / 2.0
             try:
@@ -1704,12 +1723,22 @@ class SetRotationAnglesFromSelectionOperator(bpy.types.Operator):
                 @ platform_rotation.inverted_safe()
             )
             coords = coords @ np.asarray(angle_reference).T
+            edge_midpoints = edge_midpoints @ np.asarray(angle_reference).T
 
         # 4. Convert mount-relative vectors to HELIOS scanner angles.
         # Horizontal angles are counter-clockwise with 0 at +Y.
         h_angles = np.degrees(np.arctan2(-coords[:, 0], coords[:, 1])) % 360
         dist_2d = np.linalg.norm(coords[:, :2], axis=1)
         v_angles = np.degrees(np.arctan2(coords[:, 2], dist_2d))
+        final_v_min = np.min(v_angles)
+        final_v_max = np.max(v_angles)
+        if len(edge_midpoints) > 0:
+            midpoint_dist_2d = np.linalg.norm(edge_midpoints[:, :2], axis=1)
+            midpoint_v_angles = np.degrees(
+                np.arctan2(edge_midpoints[:, 2], midpoint_dist_2d)
+            )
+            final_v_min = min(final_v_min, np.min(midpoint_v_angles))
+            final_v_max = max(final_v_max, np.max(midpoint_v_angles))
 
         # 5. calculate horizontal range
         h_angles.sort()
@@ -1727,8 +1756,8 @@ class SetRotationAnglesFromSelectionOperator(bpy.types.Operator):
         else:
             final_h_start = h_angles[max_gap_idx + 1] - 360 -5       # Add small buffer of 5 deg
             final_h_stop = h_angles[max_gap_idx]+5                   # Add small buffer of 5 deg
-        final_v_min = np.min(v_angles)-5                             # Add small buffer of 5 deg
-        final_v_max = np.max(v_angles)+5                             # Add small buffer of 5 deg
+        final_v_min -= 5                                             # Add small buffer of 5 deg
+        final_v_max += 5                                             # Add small buffer of 5 deg
 
         # Apply
         scene.scannerStgs_rotation_start_angle = final_h_start

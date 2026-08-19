@@ -41,6 +41,22 @@ def active_platform_for_panel_draw(context):
         return None
 
 
+def active_fov_preview_for_panel_draw(context):
+    active_obj = getattr(context, "active_object", None)
+    if active_obj is None:
+        view_layer = getattr(context, "view_layer", None)
+        if view_layer is not None:
+            active_obj = getattr(view_layer.objects, "active", None)
+
+    if active_obj is None or not is_scanner_fov_preview_object(active_obj):
+        return None
+
+    try:
+        return active_obj if active_obj.select_get() else None
+    except Exception:
+        return None
+
+
 class HELIOSPanel(bpy.types.Panel):
     """
     HELIOS++ Add-On UI Panel.
@@ -114,9 +130,11 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
         ):
             return
 
-        layout.enabled = active_platform_for_panel_draw(context) is not None
+        has_active_platform = active_platform_for_panel_draw(context) is not None
+        has_active_fov_preview = active_fov_preview_for_panel_draw(context) is not None
 
         col = layout.column(align=True)
+        col.enabled = has_active_platform
         col.prop(scene, "scannerStgs_name", text="Profile")
 
         scanner_info = get_scanner_profile_info(scene.helios_root, scene.scannerStgs_name)
@@ -125,12 +143,6 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
             col.label(text=f"Family: {scanner_info['family']} | Optics: {scanner_info['optics']}")
 
         has_fixed_cone = get_fixed_cone_half_angle(scene) is not None
-
-        col.separator()
-        col.label(text="Mount orientation:")
-        row = col.row(align=True)
-        row.operator(OrientScannerMountOperator.bl_idname, text="Orient")
-        row.operator(ResetScannerMountOperator.bl_idname, text="Reset")
 
         if not has_fixed_cone:
             col.separator()
@@ -163,6 +175,7 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
 
         # Just a button to execute the tripod positioning without file import
         row = layout.row(align=True)
+        row.enabled = has_active_platform
         row.scale_y = 1.2
         row.separator(factor=1.0)
         row.operator(
@@ -172,11 +185,15 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
         )
         row.separator(factor=1.0)
 
-        col.separator()
-        col.prop(scene, "scannerFov_preview_enabled", text="Show FOV preview")
+        fov_col = layout.column(align=True)
+        fov_col.separator()
+        fov_toggle_row = fov_col.row(align=True)
+        fov_toggle_row.enabled = has_active_platform or has_active_fov_preview
+        fov_toggle_row.prop(scene, "scannerFov_preview_enabled", text="Show FOV preview")
 
         if scene.scannerFov_preview_enabled:
-            row = col.row(align=True)
+            row = fov_col.row(align=True)
+            row.enabled = has_active_platform or has_active_fov_preview
             row_split = row.split(factor=0.9, align=True)
             left_side = row_split.row(align=True)
             left_side.prop(scene, "scannerFov_preview_range", text="Range")
@@ -431,6 +448,13 @@ class HELIOS_Scanner_Advanced_SubPanel(bpy.types.Panel):
 
         col = layout.column(align=True)
         col.enabled = scene.scannerStgs_advanced_enabled
+
+        col.label(text="Mount orientation:")
+        row = col.row(align=True)
+        row.operator(OrientScannerMountOperator.bl_idname, text="Orient")
+        row.operator(ResetScannerMountOperator.bl_idname, text="Reset")
+
+        col.separator()
         col.label(text="Beam spacing:")
 
         row = col.row(align=True)
