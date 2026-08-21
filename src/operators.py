@@ -1144,7 +1144,6 @@ class PlatformImportHelpers:
             "platform_tripod.obj",
         )
         if not os.path.exists(tripod_path):
-            warnings.append(f"Tripod OBJ not found: {tripod_path}")
             return self.create_platform_placeholder(
                 context,
                 "Platform_Tripod",
@@ -2449,6 +2448,16 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                         platform_mode = platform_object.get("platform_mode", "TLS")
                         optics_type = platform_object.get("scanner_info_optics_type", "")
                         fixed_cone = helios_utils.optics_uses_fixed_cone(optics_type)
+                        scanner_key = platform_object.get(
+                            "scannerStgs_name",
+                            scene.scannerStgs_name,
+                        )
+                        fixed_vertical_channels = (
+                            helios_utils.scanner_has_fixed_vertical_channels(
+                                scene.helios_root,
+                                scanner_key,
+                            )
+                        )
                         head_rotation = None
                         head_rotation_comment = "deg/s"
                         horizontal_resolution = 0.0
@@ -2508,13 +2517,14 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                         script_file.write("    rotation_stop_angle={:.2f} * helios.units.deg,\n".format(rotation_stop))
                         if advanced_settings_enabled:
                             script_file.write("    beam_divergence_angle={:.5f} * helios.units.rad,\n".format(platform_object["scannerStgs_beam_divergence_angle"]))
-                        min_vertical_angle = platform_object["scannerStgs_min_vertical_angle"]
-                        max_vertical_angle = platform_object["scannerStgs_max_vertical_angle"]
-                        if fixed_cone:
-                            min_vertical_angle = 0.0
-                            max_vertical_angle = 0.0
-                        script_file.write("    min_vertical_angle={:.2f} * helios.units.deg,\n".format(min_vertical_angle))
-                        script_file.write("    max_vertical_angle={:.2f} * helios.units.deg,\n".format(max_vertical_angle))
+                        if not fixed_vertical_channels:
+                            min_vertical_angle = platform_object["scannerStgs_min_vertical_angle"]
+                            max_vertical_angle = platform_object["scannerStgs_max_vertical_angle"]
+                            if fixed_cone:
+                                min_vertical_angle = 0.0
+                                max_vertical_angle = 0.0
+                            script_file.write("    min_vertical_angle={:.2f} * helios.units.deg,\n".format(min_vertical_angle))
+                            script_file.write("    max_vertical_angle={:.2f} * helios.units.deg,\n".format(max_vertical_angle))
                             
                         script_file.write(")\n\n")
 
@@ -2771,11 +2781,19 @@ def snapshot_scanner_mount(context, platform_objects):
 
 
 def snapshot_survey_leg(platform_object, scene):
+    scanner_key = platform_object.get(
+        "scannerStgs_name",
+        scene.scannerStgs_name,
+    )
     optics_type = str(
         _platform_setting(platform_object, scene, "scanner_info_optics_type", "")
     ).lower()
     advanced_enabled = scanner_advanced_settings_enabled(platform_object)
     fixed_cone = helios_utils.optics_uses_fixed_cone(optics_type)
+    fixed_vertical_channels = helios_utils.scanner_has_fixed_vertical_channels(
+        scene.helios_root,
+        scanner_key,
+    )
     max_duration = scanner_max_duration(platform_object, scene)
     rotation_start, rotation_stop = scanner_rotation_interval(
         platform_object,
@@ -2796,6 +2814,22 @@ def snapshot_survey_leg(platform_object, scene):
     ):
         head_rotation = (rotation_stop - rotation_start) / max_duration
 
+    if fixed_vertical_channels:
+        min_vertical_angle = max_vertical_angle = float("nan")
+    elif fixed_cone:
+        min_vertical_angle = max_vertical_angle = 0.0
+    else:
+        min_vertical_angle = float(_platform_setting(
+            platform_object,
+            scene,
+            "scannerStgs_min_vertical_angle",
+        ))
+        max_vertical_angle = float(_platform_setting(
+            platform_object,
+            scene,
+            "scannerStgs_max_vertical_angle",
+        ))
+
     position = platform_object.matrix_world.translation
     return helios_memory.LegSnapshot(
         name=platform_object.name,
@@ -2813,24 +2847,8 @@ def snapshot_survey_leg(platform_object, scene):
         scan_angle=float(
             _platform_setting(platform_object, scene, "scannerStgs_scan_angle")
         ),
-        min_vertical_angle=(
-            0.0
-            if fixed_cone
-            else float(_platform_setting(
-                platform_object,
-                scene,
-                "scannerStgs_min_vertical_angle",
-            ))
-        ),
-        max_vertical_angle=(
-            0.0
-            if fixed_cone
-            else float(_platform_setting(
-                platform_object,
-                scene,
-                "scannerStgs_max_vertical_angle",
-            ))
-        ),
+        min_vertical_angle=min_vertical_angle,
+        max_vertical_angle=max_vertical_angle,
         scan_frequency=float(
             _platform_setting(platform_object, scene, "scannerStgs_scan_freq")
         ),

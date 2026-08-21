@@ -189,7 +189,7 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
         fov_col.separator()
         fov_toggle_row = fov_col.row(align=True)
         fov_toggle_row.enabled = has_active_platform or has_active_fov_preview
-        fov_toggle_row.prop(scene, "scannerFov_preview_enabled", text="Show FOV preview")
+        fov_toggle_row.prop(scene, "scannerFov_preview_enabled", text="Show approximate FOV preview")
 
         if scene.scannerFov_preview_enabled:
             row = fov_col.row(align=True)
@@ -396,15 +396,15 @@ class HELIOS_Survey_SubPanel(bpy.types.Panel):
             layout.label(text="")
             return
         
-        split = layout.split(factor=0.35)
-        split.label(text="Output Format:")
+        split = layout.split(factor=0.25)
+        split.label(text="Output format:")
         split.prop(scene, "format_dropdown", text="")
 
-        split = layout.split(factor=0.35)
-        split.label(text="Log Verbosity:")
+        split = layout.split(factor=0.25)
+        split.label(text="Log verbosity:")
         split.prop(scene, "verbosity_dropdown", text="")
 
-        split = layout.split(factor=0.35)
+        split = layout.split(factor=0.25)
         split.label(text="Live preview:")
         preview_controls = split.row(align=True)
         preview_controls.prop(scene, "helios_live_checkbox", text="")
@@ -511,10 +511,7 @@ class HELIOS_Scanner_Advanced_SubPanel(bpy.types.Panel):
         else:
             left_side.prop(scene, "scannerStgs_pulse_freq", text="Pulse frequency")
             row_split.label(text="Hz")
-        # pulse_frequencies = constraints.get("pulse_frequencies", [])
-        # if pulse_frequencies:
-        #     col.label(text="Supported: " + ", ".join(f"{value:g}" for value in pulse_frequencies) + " Hz")
-
+            
         row = col.row(align=True)
         row_split = row.split(factor=0.9, align=True)
         left_side = row_split.row(align=True)

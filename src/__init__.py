@@ -608,13 +608,12 @@ def register():
         items=output_format_items,
         default='LAZ' if 'LAZ' in output_format_identifiers else output_format_items[0][0],
     )
-    scene.helios_live_checkbox = BoolProperty(name="Helios++ Live", default=False, description="Show a live point preview during direct runs; generated scripts use the HELIOS++ live viewer.")
+    scene.helios_live_checkbox = BoolProperty(name="Helios++ Live", default=False, description="Show a live point preview during runs; generated scripts use the HELIOS++ live viewer. This might slow down the survey execution.")
     scene.helios_live_max_points = IntProperty(
         name="Maximum preview points",
         description="Maximum number of points displayed by the live and completed previews",
         default=500_000,
-        min=1,
-        soft_max=1_000_000,
+        min=1
     )
 
     scene.waypoints = CollectionProperty(type=WaypointItem)

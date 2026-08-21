@@ -907,9 +907,14 @@ def limit_scanner_vertical_angles(
         else:
             maximum = minimum
 
-    half_span = get_scanner_constraints(root_path, scanner_key).get(
-        "scan_angle_max",
-        float("nan"),
+    scanner = get_scanner_definition(root_path, scanner_key)
+    half_span = (
+        float("nan")
+        if len(get_scanner_channel_vertical_angles(scanner)) >= 2
+        else get_scanner_constraints(root_path, scanner_key).get(
+            "scan_angle_max",
+            float("nan"),
+        )
     )
     if math.isfinite(half_span) and half_span > 0.0:
         maximum_span = 2.0 * half_span
@@ -1119,6 +1124,12 @@ def get_scanner_channel_vertical_angles(scanner):
     return sorted(set(vertical_angles))
 
 
+def scanner_has_fixed_vertical_channels(root_path, scanner_key):
+    """Return whether vertical angles come from fixed scanner channels."""
+    scanner = get_scanner_definition(root_path, scanner_key)
+    return len(get_scanner_channel_vertical_angles(scanner)) >= 2
+
+
 def scanner_uses_full_horizontal_fov(scanner, vertical_angles=None):
     """Return whether the scanner XML describes a 360-degree spinning LiDAR."""
     if scanner is None:
@@ -1228,7 +1239,6 @@ def get_installed_scanner_defaults(scanner_key):
     if len(vertical_angles) >= 2:
         min_vertical_angle = min(vertical_angles)
         max_vertical_angle = max(vertical_angles)
-        scan_angle = max(abs(angle) for angle in vertical_angles)
     else:
         min_vertical_angle = -scan_angle
         max_vertical_angle = scan_angle
