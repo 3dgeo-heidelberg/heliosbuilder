@@ -1,4 +1,5 @@
 import bpy
+import math
 from bpy.app.handlers import persistent
 from bpy.props import StringProperty, EnumProperty, IntProperty, FloatProperty, CollectionProperty, BoolProperty, PointerProperty
 from bpy.utils import register_class, unregister_class
@@ -13,6 +14,7 @@ _last_platform_sync_signature = None
 
 def platform_sync_suppressed():
     return _syncing_platform_to_scene
+
 
 
 def update_helios_root(self, context):
@@ -63,6 +65,26 @@ def update_scanner_info(scene):
     scene.scanner_info_optics_type = scanner_info["optics"]
 
 
+
+def clamp_scanner_scan_frequency(scene):
+    constraints = get_scanner_constraints(
+        getattr(scene, "helios_root", ""),
+        getattr(scene, "scannerStgs_name", ""),
+    )
+    minimum = constraints.get("scan_frequency_min", float("nan"))
+    maximum = constraints.get("scan_frequency_max", float("nan"))
+    if not (math.isfinite(minimum) and math.isfinite(maximum)):
+        return False
+    if minimum > maximum:
+        return False
+
+    value = float(scene.scannerStgs_scan_freq)
+    bounded_value = min(max(value, minimum), maximum)
+    if bounded_value == value:
+        return False
+
+    scene.scannerStgs_scan_freq = bounded_value
+    return True
 def update_scanner_profile(self, context):
     global _syncing_platform_to_scene
 
@@ -75,6 +97,7 @@ def update_scanner_profile(self, context):
     _syncing_platform_to_scene = True
     try:
         apply_scanner_profile_to_scene(scene, scene.scannerStgs_name)
+        clamp_scanner_scan_frequency(scene)
     finally:
         _syncing_platform_to_scene = False
 
@@ -99,6 +122,9 @@ def update_scanner_profile(self, context):
 def update_scanner_settings(self, context):
     scene = context.scene
     if platform_sync_suppressed():
+        return
+
+    if clamp_scanner_scan_frequency(scene):
         return
 
     if get_conic_fov_half_angle(scene) is not None:
@@ -391,6 +417,9 @@ def sync_scene_from_platform_object(context, platform_obj, force=False, redraw=T
         ):
             set_scene_prop_if_present(scene, platform_obj, key)
 
+        if clamp_scanner_scan_frequency(scene):
+            platform_obj["scannerStgs_scan_freq"] = scene.scannerStgs_scan_freq
+
         if "waypoints" in platform_obj and platform_mode != "TLS":
             scene.waypoints.clear()
             for waypoint in platform_obj["waypoints"]:
@@ -458,6 +487,7 @@ def addon_classes():
         HELIOSAddonPreferences,
         ImportHeliosRootFolder,
         OpenHeliosOutputFolderOperator,
+        ClearHeliosLivePreviewOperator,
         ImportSceneOperator,
         ImportFromScript,
         ImportPlatformOperator,
@@ -546,7 +576,7 @@ def register():
         items=output_format_items,
         default='LAZ' if 'LAZ' in output_format_identifiers else output_format_items[0][0],
     )
-    scene.helios_live_checkbox = BoolProperty(name="Helios++ Live", default=False, description="Enable Helios++ live preview when running the survey script.")
+    scene.helios_live_checkbox = BoolProperty(name="Helios++ Live", default=False, description="Show a live point preview during direct runs; generated scripts use the HELIOS++ live viewer.")
 
     scene.waypoints = CollectionProperty(type=WaypointItem)
     scene.trajectory_curve = PointerProperty(

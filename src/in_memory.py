@@ -5,6 +5,10 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 
+LIVE_PREVIEW_PERIOD_SECONDS = 0.25
+LIVE_PREVIEW_VOXEL_SIZE = 0.10
+LIVE_PREVIEW_MAX_POINTS = 250_000
+
 
 @dataclass
 class MaterialSnapshot:
@@ -344,7 +348,7 @@ def validate_survey_configuration(
             )
 
 
-def run_survey(snapshot):
+def run_survey(snapshot, preview_callback=None):
     import helios
 
     if snapshot.output_format not in {"LAS", "LAZ", "XYZ"}:
@@ -360,6 +364,60 @@ def run_survey(snapshot):
         trajectory=snapshot.trajectory,
     )
 
+    callbacks = ()
+    if preview_callback is not None:
+        from helios.callbacks import (
+            HookEndOfLegPolicy,
+            HookPayload,
+            HookPoint,
+            SurveyHook,
+        )
+
+        seen_voxels = set()
+
+        def preview_hook(context, measurements, trajectories):
+            if measurements is None or len(measurements) == 0:
+                return
+            if len(seen_voxels) >= LIVE_PREVIEW_MAX_POINTS:
+                return
+
+            positions = np.asarray(measurements["position"], dtype=np.float64)
+            voxel_indices = np.floor(
+                positions / LIVE_PREVIEW_VOXEL_SIZE
+            ).astype(np.int64)
+            first_indices = np.unique(
+                voxel_indices,
+                axis=0,
+                return_index=True,
+            )[1]
+
+            selected = []
+            for index in first_indices:
+                voxel = tuple(voxel_indices[index])
+                if voxel in seen_voxels:
+                    continue
+                seen_voxels.add(voxel)
+                selected.append(index)
+                if len(seen_voxels) >= LIVE_PREVIEW_MAX_POINTS:
+                    break
+
+            if selected:
+                preview_callback(
+                    np.ascontiguousarray(positions[selected], dtype=np.float32)
+                )
+
+        callbacks = (
+            SurveyHook(
+                point=HookPoint.SIM_TIME_PERIODIC,
+                callback=preview_hook,
+                barrier=False,
+                payload=HookPayload.SINCE_LAST,
+                end_of_leg_policy=HookEndOfLegPolicy.FLUSH,
+                sim_time=0.0,
+                period=LIVE_PREVIEW_PERIOD_SECONDS,
+            ),
+        )
+
     output_dir = Path(snapshot.output_dir)
     result_dir = Path(
         survey.run(
@@ -370,6 +428,7 @@ def run_survey(snapshot):
             log_file=False,
             write_waveform=False,
             write_pulse=False,
+            callbacks=callbacks,
             live=False,
         )
     )

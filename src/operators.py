@@ -4,8 +4,10 @@ import ast
 import json
 import bpy
 import csv
+import gpu
 import math
 import numpy as np
+import queue
 import subprocess
 import sys
 import threading
@@ -15,6 +17,7 @@ from mathutils import Vector
 from datetime import datetime
 from bpy.props import StringProperty
 from bpy_extras.io_utils import ImportHelper
+from gpu_extras.batch import batch_for_shader
 
 from . import utils as helios_utils
 from . import in_memory as helios_memory
@@ -46,6 +49,13 @@ HELIOS_SCRIPT_METADATA_END = "# HELIOS_BUILDER_METADATA_END"
 
 _DIRECT_RUN_LOCK = threading.Lock()
 _DIRECT_RUN_THREAD = None
+_DIRECT_RUN_PREVIEW_QUEUE = queue.Queue()
+_DIRECT_RUN_PREVIEW_POINTS = np.empty((0, 3), dtype=np.float32)
+_DIRECT_RUN_PREVIEW_BATCH = None
+_DIRECT_RUN_PREVIEW_SHADER = None
+_DIRECT_RUN_PREVIEW_HANDLE = None
+_DIRECT_RUN_PREVIEW_ENABLED = False
+_DIRECT_RUN_PREVIEW_MAX_POINTS = 250_000
 _DIRECT_RUN_STATE = {
     "running": False,
     "status": "Idle",
@@ -56,6 +66,7 @@ _DIRECT_RUN_STATE = {
     "started_at": 0.0,
     "finished_at": 0.0,
     "cancel_requested": False,
+    "preview_points": 0,
 }
 
 
@@ -111,11 +122,125 @@ def update_direct_run_state(**changes):
         _DIRECT_RUN_STATE.update(changes)
 
 
+def draw_direct_run_preview():
+    global _DIRECT_RUN_PREVIEW_BATCH
+    global _DIRECT_RUN_PREVIEW_SHADER
+
+    if len(_DIRECT_RUN_PREVIEW_POINTS) == 0:
+        return
+    if _DIRECT_RUN_PREVIEW_SHADER is None:
+        _DIRECT_RUN_PREVIEW_SHADER = gpu.shader.from_builtin('UNIFORM_COLOR')
+    if _DIRECT_RUN_PREVIEW_BATCH is None:
+        _DIRECT_RUN_PREVIEW_BATCH = batch_for_shader(
+            _DIRECT_RUN_PREVIEW_SHADER,
+            'POINTS',
+            {"pos": _DIRECT_RUN_PREVIEW_POINTS},
+        )
+    try:
+        gpu.state.blend_set('ALPHA')
+        gpu.state.depth_test_set('LESS_EQUAL')
+        gpu.state.point_size_set(5.0)
+        _DIRECT_RUN_PREVIEW_SHADER.bind()
+        _DIRECT_RUN_PREVIEW_SHADER.uniform_float("color", (1.0, 0.25, 0.05, 1.0))
+        _DIRECT_RUN_PREVIEW_BATCH.draw(_DIRECT_RUN_PREVIEW_SHADER)
+    finally:
+        gpu.state.point_size_set(1.0)
+        gpu.state.depth_test_set('NONE')
+        gpu.state.blend_set('NONE')
+
+
+def clear_direct_run_preview(remove_handler=False):
+    global _DIRECT_RUN_PREVIEW_POINTS
+    global _DIRECT_RUN_PREVIEW_BATCH
+    global _DIRECT_RUN_PREVIEW_SHADER
+    global _DIRECT_RUN_PREVIEW_HANDLE
+    global _DIRECT_RUN_PREVIEW_ENABLED
+
+    _DIRECT_RUN_PREVIEW_ENABLED = False
+
+    while True:
+        try:
+            _DIRECT_RUN_PREVIEW_QUEUE.get_nowait()
+        except queue.Empty:
+            break
+
+    _DIRECT_RUN_PREVIEW_POINTS = np.empty((0, 3), dtype=np.float32)
+    _DIRECT_RUN_PREVIEW_BATCH = None
+    _DIRECT_RUN_PREVIEW_SHADER = None
+    update_direct_run_state(preview_points=0)
+
+    if remove_handler and _DIRECT_RUN_PREVIEW_HANDLE is not None:
+        try:
+            bpy.types.SpaceView3D.draw_handler_remove(
+                _DIRECT_RUN_PREVIEW_HANDLE,
+                'WINDOW',
+            )
+        except Exception:
+            pass
+        _DIRECT_RUN_PREVIEW_HANDLE = None
+
+
+def start_direct_run_preview():
+    global _DIRECT_RUN_PREVIEW_HANDLE
+    global _DIRECT_RUN_PREVIEW_ENABLED
+
+    clear_direct_run_preview(remove_handler=True)
+    _DIRECT_RUN_PREVIEW_HANDLE = bpy.types.SpaceView3D.draw_handler_add(
+        draw_direct_run_preview,
+        (),
+        'WINDOW',
+        'POST_VIEW',
+    )
+    _DIRECT_RUN_PREVIEW_ENABLED = True
+
+
+def enqueue_direct_run_preview(points):
+    if not _DIRECT_RUN_PREVIEW_ENABLED or points is None or len(points) == 0:
+        return
+
+    _DIRECT_RUN_PREVIEW_QUEUE.put_nowait(
+        np.ascontiguousarray(points, dtype=np.float32)
+    )
+
+
+def drain_direct_run_preview():
+    global _DIRECT_RUN_PREVIEW_POINTS
+    global _DIRECT_RUN_PREVIEW_BATCH
+
+    chunks = []
+    while True:
+        try:
+            chunks.append(_DIRECT_RUN_PREVIEW_QUEUE.get_nowait())
+        except queue.Empty:
+            break
+
+    if not chunks:
+        return
+
+    remaining = _DIRECT_RUN_PREVIEW_MAX_POINTS - len(_DIRECT_RUN_PREVIEW_POINTS)
+    if remaining <= 0:
+        return
+
+    incoming = np.concatenate(chunks, axis=0)[:remaining]
+    if len(_DIRECT_RUN_PREVIEW_POINTS) == 0:
+        _DIRECT_RUN_PREVIEW_POINTS = incoming
+    else:
+        _DIRECT_RUN_PREVIEW_POINTS = np.concatenate(
+            (_DIRECT_RUN_PREVIEW_POINTS, incoming),
+            axis=0,
+        )
+
+    _DIRECT_RUN_PREVIEW_BATCH = None
+    update_direct_run_state(preview_points=len(_DIRECT_RUN_PREVIEW_POINTS))
+
+
 def direct_run_redraw_timer():
     global _DIRECT_RUN_THREAD
 
     if _DIRECT_RUN_THREAD is not None and not _DIRECT_RUN_THREAD.is_alive():
         _DIRECT_RUN_THREAD = None
+
+    drain_direct_run_preview()
 
     try:
         for window in bpy.context.window_manager.windows:
@@ -124,13 +249,19 @@ def direct_run_redraw_timer():
                     area.tag_redraw()
     except Exception:
         pass
-    return 0.25 if get_direct_run_state()["running"] else None
+    return (
+        0.25
+        if get_direct_run_state()["running"]
+        or not _DIRECT_RUN_PREVIEW_QUEUE.empty()
+        else None
+    )
 
 
 def shutdown_direct_run_process():
     """Clear a finished in-process run during add-on shutdown."""
     global _DIRECT_RUN_THREAD
 
+    clear_direct_run_preview(remove_handler=True)
     if _DIRECT_RUN_THREAD is not None and _DIRECT_RUN_THREAD.is_alive():
         return
     _DIRECT_RUN_THREAD = None
@@ -671,7 +802,7 @@ class ImportHeliosRootFolder(bpy.types.Operator, ImportHelper):
 
 
 class OpenHeliosOutputFolderOperator(bpy.types.Operator):
-    """Open a survey result without leaking Blender's Python environment."""
+    """Open the survey result folder."""
 
     bl_idname = "wm.open_helios_output_folder"
     bl_label = "Open Output Folder"
@@ -701,6 +832,30 @@ class OpenHeliosOutputFolderOperator(bpy.types.Operator):
         except OSError as exc:
             self.report({'ERROR'}, f"Could not open output folder: {exc}")
             return {'CANCELLED'}
+        return {'FINISHED'}
+
+
+class ClearHeliosLivePreviewOperator(bpy.types.Operator):
+    """Remove the direct-run point preview from Blender's viewport."""
+
+    bl_idname = "wm.clear_helios_live_preview"
+    bl_label = "Clear Live Preview"
+    bl_options = {'INTERNAL'}
+
+    @classmethod
+    def poll(cls, context):
+        return get_direct_run_state().get("preview_points", 0) > 0
+
+    def execute(self, context):
+        clear_direct_run_preview(remove_handler=True)
+        try:
+            for window in context.window_manager.windows:
+                for area in window.screen.areas:
+                    if area.type == 'VIEW_3D':
+                        area.tag_redraw()
+        except Exception:
+            pass
+        self.report({'INFO'}, "Live point preview cleared.")
         return {'FINISHED'}
 
 
@@ -2335,6 +2490,13 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
             for obj in selected_objs:
                 obj.select_set(True)
 
+            update_direct_run_state(
+                running=False,
+                status="Created",
+                error="",
+                result="",
+                script_path=scene.script_path,
+            )
             return {'FINISHED'}
         except Exception as e:
             self.report({'ERROR'}, str(e))
@@ -2564,9 +2726,12 @@ def snapshot_survey_leg(platform_object, scene):
     )
 
 
-def run_helios_memory_worker(snapshot):
+def run_helios_memory_worker(snapshot, preview_callback=None):
     try:
-        result = helios_memory.run_survey(snapshot)
+        result = helios_memory.run_survey(
+            snapshot,
+            preview_callback=preview_callback,
+        )
     except Exception:
         error = traceback.format_exc()
         print(error)
@@ -2612,13 +2777,6 @@ class RunHeliosDirectOperator(bpy.types.Operator):
             self.report(
                 {'ERROR'},
                 f"HELIOS runtime unavailable: {helios_utils.HELIOS_IMPORT_ERROR}",
-            )
-            return {'CANCELLED'}
-
-        if context.scene.helios_live_checkbox:
-            self.report(
-                {'ERROR'},
-                "HELIOS live viewer is not supported for in-process runs.",
             )
             return {'CANCELLED'}
 
@@ -2747,6 +2905,13 @@ class RunHeliosDirectOperator(bpy.types.Operator):
             scanner_mount=scanner_mount,
             trajectory=trajectory,
         )
+        preview_callback = None
+        if context.scene.helios_live_checkbox:
+            start_direct_run_preview()
+            preview_callback = enqueue_direct_run_preview
+        else:
+            clear_direct_run_preview(remove_handler=True)
+
         update_direct_run_state(
             running=True,
             status="Running",
@@ -2757,10 +2922,11 @@ class RunHeliosDirectOperator(bpy.types.Operator):
             started_at=time.monotonic(),
             finished_at=0.0,
             cancel_requested=False,
+            preview_points=0,
         )
         _DIRECT_RUN_THREAD = threading.Thread(
             target=run_helios_memory_worker,
-            args=(snapshot,),
+            args=(snapshot, preview_callback),
             name="HELIOSInMemoryRun",
             daemon=True,
         )

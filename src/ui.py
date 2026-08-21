@@ -137,10 +137,10 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
         col.enabled = has_active_platform
         col.prop(scene, "scannerStgs_name", text="Profile")
 
-        scanner_info = get_scanner_profile_info(scene.helios_root, scene.scannerStgs_name)
-        if scanner_info is not None:
-            col.label(text=f"Type: {scanner_info['name']}")
-            col.label(text=f"Family: {scanner_info['family']} | Optics: {scanner_info['optics']}")
+        # scanner_info = get_scanner_profile_info(scene.helios_root, scene.scannerStgs_name)
+        # if scanner_info is not None:
+            #col.label(text=f"Type: {scanner_info['name']}")
+            #col.label(text=f"Optics: {scanner_info['optics']}")
 
         has_fixed_cone = get_fixed_cone_half_angle(scene) is not None
 
@@ -164,7 +164,7 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
             left_side.prop(scene, "scannerStgs_max_vertical_angle", text="Max")
             row_split.label(text="   °")
 
-        if scene.platform_mode == "TLS":
+        elif scene.platform_mode == "TLS":
             col.label(text="Scan duration:")
             row = col.row(align=True)
             row_split = row.split(factor=0.9, align=True)
@@ -404,8 +404,16 @@ class HELIOS_Survey_SubPanel(bpy.types.Panel):
         split.prop(scene, "verbosity_dropdown", text="")
 
         split = layout.split(factor=0.35)
-        split.label(text="Helios++ live:")
-        split.prop(scene, "helios_live_checkbox", text="")
+        split.label(text="Live preview:")
+        preview_controls = split.row(align=True)
+        preview_controls.prop(scene, "helios_live_checkbox", text="")
+        clear_preview = preview_controls.row(align=True)
+        clear_preview.enabled = get_direct_run_state().get("preview_points", 0) > 0
+        clear_preview.operator(
+            ClearHeliosLivePreviewOperator.bl_idname,
+            text="",
+            icon='TRASH',
+        )
 
 class HELIOS_Scanner_Advanced_SubPanel(bpy.types.Panel):
     bl_label = "Advanced Scanner Settings"
@@ -526,6 +534,12 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         state = get_direct_run_state()
+        elapsed_end = (
+            time.monotonic()
+            if state["running"]
+            else state["finished_at"]
+        )
+        elapsed = max(0.0, elapsed_end - state["started_at"])
 
         layout.label(text="HELIOS++ Survey")
         col = layout.column()
@@ -537,11 +551,25 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
         run_row.operator(RunHeliosDirectOperator.bl_idname, text="Run", icon='PLAY')
 
         if state["running"]:
-            elapsed = max(0.0, time.monotonic() - state["started_at"])
             status_row = layout.row(align=True)
             status_row.label(text=f"{state['status']}: {elapsed:.1f} s", icon='TIME')
+            if state.get("preview_points", 0):
+                layout.label(
+                    text=f"Preview: {state['preview_points']:,} points",
+                    icon='POINTCLOUD_DATA',
+                )
+        elif state["status"] == "Created":
+            layout.label(text="Survey script created", icon='CHECKMARK')
+            if state["script_path"]:
+                script_path = state["script_path"]
+                open_folder = layout.operator(
+                    OpenHeliosOutputFolderOperator.bl_idname,
+                    text=script_path[:120],
+                    icon='FILE_FOLDER',
+                )
+                open_folder.directory = os.path.dirname(script_path)
         elif state["status"] == "Completed":
-            layout.label(text="Simulation completed", icon='CHECKMARK')
+            layout.label(text=f"Simulation completed in {elapsed:.1f} s", icon='CHECKMARK')
             if state["result"]:
                 result_path = state["result"]
                 result_extension = os.path.splitext(result_path)[1].lower()
