@@ -51,6 +51,8 @@ _DIRECT_RUN_LOCK = threading.Lock()
 _DIRECT_RUN_THREAD = None
 _DIRECT_RUN_PREVIEW_QUEUE = queue.Queue()
 _DIRECT_RUN_PREVIEW_POINTS = np.empty((0, 3), dtype=np.float32)
+_DIRECT_RUN_PREVIEW_TIMES = np.empty((0,), dtype=np.float64)
+_DIRECT_RUN_PREVIEW_COLORS = np.empty((0, 4), dtype=np.float32)
 _DIRECT_RUN_PREVIEW_BATCH = None
 _DIRECT_RUN_PREVIEW_SHADER = None
 _DIRECT_RUN_PREVIEW_HANDLE = None
@@ -122,6 +124,30 @@ def update_direct_run_state(**changes):
         _DIRECT_RUN_STATE.update(changes)
 
 
+def direct_run_preview_colors(times):
+    """Map measurement time from blue through cyan and yellow to red."""
+    colors = np.ones((len(times), 4), dtype=np.float32)
+    if len(times) == 0:
+        return colors
+
+    finite = np.isfinite(times)
+    if not np.any(finite):
+        colors[:, :3] = (1.0, 0.25, 0.05)
+        return colors
+
+    time_min = np.min(times[finite])
+    time_span = np.max(times[finite]) - time_min
+    normalized = np.zeros(len(times), dtype=np.float64)
+    if time_span > 0.0:
+        normalized[finite] = (times[finite] - time_min) / time_span
+
+    phase = normalized * 3.0
+    colors[:, 0] = np.clip(phase - 1.0, 0.0, 1.0)
+    colors[:, 1] = np.clip(np.minimum(phase, 3.0 - phase), 0.0, 1.0)
+    colors[:, 2] = np.clip(2.0 - phase, 0.0, 1.0)
+    return colors
+
+
 def draw_direct_run_preview():
     global _DIRECT_RUN_PREVIEW_BATCH
     global _DIRECT_RUN_PREVIEW_SHADER
@@ -129,28 +155,31 @@ def draw_direct_run_preview():
     if len(_DIRECT_RUN_PREVIEW_POINTS) == 0:
         return
     if _DIRECT_RUN_PREVIEW_SHADER is None:
-        _DIRECT_RUN_PREVIEW_SHADER = gpu.shader.from_builtin('UNIFORM_COLOR')
+        _DIRECT_RUN_PREVIEW_SHADER = gpu.shader.from_builtin('POINT_FLAT_COLOR')
     if _DIRECT_RUN_PREVIEW_BATCH is None:
         _DIRECT_RUN_PREVIEW_BATCH = batch_for_shader(
             _DIRECT_RUN_PREVIEW_SHADER,
             'POINTS',
-            {"pos": _DIRECT_RUN_PREVIEW_POINTS},
+            {
+                "pos": _DIRECT_RUN_PREVIEW_POINTS,
+                "color": _DIRECT_RUN_PREVIEW_COLORS,
+            },
         )
     try:
         gpu.state.blend_set('ALPHA')
         gpu.state.depth_test_set('LESS_EQUAL')
-        gpu.state.point_size_set(5.0)
         _DIRECT_RUN_PREVIEW_SHADER.bind()
-        _DIRECT_RUN_PREVIEW_SHADER.uniform_float("color", (1.0, 0.25, 0.05, 1.0))
+        _DIRECT_RUN_PREVIEW_SHADER.uniform_float("size", 5.0)
         _DIRECT_RUN_PREVIEW_BATCH.draw(_DIRECT_RUN_PREVIEW_SHADER)
     finally:
-        gpu.state.point_size_set(1.0)
         gpu.state.depth_test_set('NONE')
         gpu.state.blend_set('NONE')
 
 
 def clear_direct_run_preview(remove_handler=False):
     global _DIRECT_RUN_PREVIEW_POINTS
+    global _DIRECT_RUN_PREVIEW_TIMES
+    global _DIRECT_RUN_PREVIEW_COLORS
     global _DIRECT_RUN_PREVIEW_BATCH
     global _DIRECT_RUN_PREVIEW_SHADER
     global _DIRECT_RUN_PREVIEW_HANDLE
@@ -165,6 +194,8 @@ def clear_direct_run_preview(remove_handler=False):
             break
 
     _DIRECT_RUN_PREVIEW_POINTS = np.empty((0, 3), dtype=np.float32)
+    _DIRECT_RUN_PREVIEW_TIMES = np.empty((0,), dtype=np.float64)
+    _DIRECT_RUN_PREVIEW_COLORS = np.empty((0, 4), dtype=np.float32)
     _DIRECT_RUN_PREVIEW_BATCH = None
     _DIRECT_RUN_PREVIEW_SHADER = None
     update_direct_run_state(preview_points=0)
@@ -194,42 +225,59 @@ def start_direct_run_preview():
     _DIRECT_RUN_PREVIEW_ENABLED = True
 
 
-def enqueue_direct_run_preview(points):
+def enqueue_direct_run_preview(points, times):
     if not _DIRECT_RUN_PREVIEW_ENABLED or points is None or len(points) == 0:
         return
 
     _DIRECT_RUN_PREVIEW_QUEUE.put_nowait(
-        np.ascontiguousarray(points, dtype=np.float32)
+        (
+            np.ascontiguousarray(points, dtype=np.float32),
+            np.ascontiguousarray(times, dtype=np.float64),
+        )
     )
 
 
 def drain_direct_run_preview():
     global _DIRECT_RUN_PREVIEW_POINTS
+    global _DIRECT_RUN_PREVIEW_TIMES
+    global _DIRECT_RUN_PREVIEW_COLORS
     global _DIRECT_RUN_PREVIEW_BATCH
 
-    chunks = []
+    point_chunks = []
+    time_chunks = []
     while True:
         try:
-            chunks.append(_DIRECT_RUN_PREVIEW_QUEUE.get_nowait())
+            points, times = _DIRECT_RUN_PREVIEW_QUEUE.get_nowait()
+            point_chunks.append(points)
+            time_chunks.append(times)
         except queue.Empty:
             break
 
-    if not chunks:
+    if not point_chunks:
         return
 
     remaining = _DIRECT_RUN_PREVIEW_MAX_POINTS - len(_DIRECT_RUN_PREVIEW_POINTS)
     if remaining <= 0:
         return
 
-    incoming = np.concatenate(chunks, axis=0)[:remaining]
+    incoming_points = np.concatenate(point_chunks, axis=0)[:remaining]
+    incoming_times = np.concatenate(time_chunks, axis=0)[:remaining]
     if len(_DIRECT_RUN_PREVIEW_POINTS) == 0:
-        _DIRECT_RUN_PREVIEW_POINTS = incoming
+        _DIRECT_RUN_PREVIEW_POINTS = incoming_points
+        _DIRECT_RUN_PREVIEW_TIMES = incoming_times
     else:
         _DIRECT_RUN_PREVIEW_POINTS = np.concatenate(
-            (_DIRECT_RUN_PREVIEW_POINTS, incoming),
+            (_DIRECT_RUN_PREVIEW_POINTS, incoming_points),
+            axis=0,
+        )
+        _DIRECT_RUN_PREVIEW_TIMES = np.concatenate(
+            (_DIRECT_RUN_PREVIEW_TIMES, incoming_times),
             axis=0,
         )
 
+    _DIRECT_RUN_PREVIEW_COLORS = direct_run_preview_colors(
+        _DIRECT_RUN_PREVIEW_TIMES
+    )
     _DIRECT_RUN_PREVIEW_BATCH = None
     update_direct_run_state(preview_points=len(_DIRECT_RUN_PREVIEW_POINTS))
 
@@ -1015,13 +1063,22 @@ class PlatformImportHelpers:
         if mode == "TLS":
             bpy.ops.mesh.primitive_cone_add(vertices=1, radius1=0.4, radius2=0.0, depth=height, location=location)
         else:
-            print(context.scene.helios_platform_type)
-            bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=radius, depth=height, location=location, scale=(0.75, 1, 1))
+            bpy.ops.mesh.primitive_uv_sphere_add(
+                segments=24,
+                ring_count=12,
+                radius=1.0,
+                location=location,
+                scale=(radius * 0.75, radius, height / 2),
+            )
+            bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
         platform_obj = context.active_object
         platform_obj.name = name
         platform_obj.rotation_mode = 'XYZ'
         for vertex in platform_obj.data.vertices:
             vertex.co.z += height / 2
+        if mode != "TLS":
+            for polygon in platform_obj.data.polygons:
+                polygon.use_smooth = True
         platform_obj["helios_platform_placeholder"] = True
         platform_obj["helios_platform_preview_height"] = height
         context.scene.platform_mode = mode

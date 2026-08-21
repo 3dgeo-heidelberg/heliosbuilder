@@ -382,6 +382,7 @@ def run_survey(snapshot, preview_callback=None):
                 return
 
             positions = np.asarray(measurements["position"], dtype=np.float64)
+            times = np.asarray(measurements["gps_time"], dtype=np.float64)
             voxel_indices = np.floor(
                 positions / LIVE_PREVIEW_VOXEL_SIZE
             ).astype(np.int64)
@@ -403,7 +404,8 @@ def run_survey(snapshot, preview_callback=None):
 
             if selected:
                 preview_callback(
-                    np.ascontiguousarray(positions[selected], dtype=np.float32)
+                    np.ascontiguousarray(positions[selected], dtype=np.float32),
+                    np.ascontiguousarray(times[selected], dtype=np.float64),
                 )
 
         callbacks = (
