@@ -1,9 +1,8 @@
-
-# 🔌 HELIOS++ Builder
+# HELIOS++ Builder
 
 **HELIOS++ for Blender**
 
-In a compact Blender add-on, create your own scene and generate survey scripts compatible with the [HELIOS++](https://github.com/3dgeo-heidelberg/helios) API.
+In a compact Blender add-on, create your own scene and run the survey diretly in Blender with a live preview. Also, generate survey scripts compatible with the [HELIOS++](https://github.com/3dgeo-heidelberg/helios) API.
 
 ## 💻 Installation
 
@@ -49,31 +48,38 @@ In a compact Blender add-on, create your own scene and generate survey scripts c
 
 ## 🗂️ Compatibility & Requirements
 
-**OS:** ![Linux](https://img.shields.io/badge/Linux-FCC624?logo=linux&logoColor=black) ![Windows](https://img.shields.io/badge/Windows-blue?logo=windows&logoColor=white)
+**OS:** 
+![Linux](https://img.shields.io/badge/Linux-FCC624?logo=linux&logoColor=black) 
+<!-- ![Windows](https://img.shields.io/badge/Windows-blue?logo=windows&logoColor=white) -->
 
 **Blender versions:**
 ![Blender 5](https://img.shields.io/badge/Blender-5.0--5.2-orange?logo=blender&logoColor=white)
 
 ## 👥 UI Overview
-- `HELIOS++` main panel: configurable output directory and access to subpanels.
-- `Scene Import`: XML-based scene importer.
-- `Platform Configuration`: pick a platform type and use a tripod, waypoint file, or Blender curve trajectory.
-- `Scanner Configuration`: adjust head rotation, scan angles, pulse frequency, resolutions and beam divergence.
-- `Export script`: create a standalone HELIOS++ Python survey script or run the survey directly with HELIOS from Blender's Python environment.
+
+The **HELIOS++** panel is available in the 3D Viewport sidebar. It is organized into a few main sections:
+
+- **Scene Import**: import an existing HELIOS++ scene or use Blender mesh objects.
+- **Platform Configuration**: add a stationary or moving scanning platform.
+- **Scanner Configuration**: select a scanner profile and adjust its settings.
+- **Advanced Material Properties**: optionally add HELIOS++ material information.
+- **Output Configuration**: choose the output format and live-preview option.
+- **Survey**: create a Python survey script or run the survey directly in Blender.
 
 ## ⌨ Usage
-1. The output directory defaults to `//output`, meaning an `output` folder beside the saved `.blend` file. Change it in the HELIOS++ panel when needed.
-2. Manually import and position your scene objects. If you already have an XML scene file ready, in "Scene Import" use `Import HELIOS++ from XML` to import sceneparts referenced by the XML file.
-3. In "Platform Configuration" choose a platform type. For tripods, specify a position; for moving platforms, choose a waypoint file or curve.
-<!--use `Import trajectory` to load a `.trj` file and create an animated platform object.-->
-4. In "Scanner Configuration", choose a scanner and configure the parameters.
-5. Click "Confirm" to add the platform and scanner to the survey
-    - To change the parameters of a scanner, select its platform in the scene modify the scanner settings.
-6. In the survey section, choose:
-    - `Create` to save a standalone HELIOS++ API script in the selected output directory.
-    - `Run` to execute a static TLS survey directly in Blender and write the point cloud.
 
-Direct execution supports LAS, LAZ and XYZ output. NPY, LASPY and the live viewer remain available through a created standalone script.
+1. Create or import the scene you want to scan.
+2. Choose the output directory in the **HELIOS++** panel.
+3. Configure and add a platform. Add a trajectory when using a moving platform.
+4. Select a scanner profile and adjust its settings if needed.
+5. Select the scene mesh objects that should be included in the survey.
+6. Choose one of the survey actions:
+   - **Create** saves a standalone HELIOS++ Python script and its scene files.
+   - **Run** starts the survey directly in Blender and writes the point cloud.
+7. When the action finishes, click the displayed path to open its folder.
 
 ## 📜 License
-- TODO
+
+This project is licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE) for the complete license text.
+
+HELIOS++ is installed separately and retains its own dual license. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
