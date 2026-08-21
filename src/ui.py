@@ -387,6 +387,7 @@ class HELIOS_Survey_SubPanel(bpy.types.Panel):
             "format_dropdown",
             "verbosity_dropdown",
             "helios_live_checkbox",
+            "helios_live_max_points",
         ):
             return
         current_scannerStgs_name = scene.scannerStgs_name
@@ -414,6 +415,10 @@ class HELIOS_Survey_SubPanel(bpy.types.Panel):
             text="",
             icon='TRASH',
         )
+        if scene.helios_live_checkbox:
+            max_nb_of_pts = layout.row(align=True)
+            max_nb_of_pts.prop(scene, "helios_live_max_points", text="Max number of preview points")
+
 
 class HELIOS_Scanner_Advanced_SubPanel(bpy.types.Panel):
     bl_label = "Advanced Scanner Settings"
@@ -506,9 +511,9 @@ class HELIOS_Scanner_Advanced_SubPanel(bpy.types.Panel):
         else:
             left_side.prop(scene, "scannerStgs_pulse_freq", text="Pulse frequency")
             row_split.label(text="Hz")
-        pulse_frequencies = constraints.get("pulse_frequencies", [])
-        if pulse_frequencies:
-            col.label(text="Supported: " + ", ".join(f"{value:g}" for value in pulse_frequencies) + " Hz")
+        # pulse_frequencies = constraints.get("pulse_frequencies", [])
+        # if pulse_frequencies:
+        #     col.label(text="Supported: " + ", ".join(f"{value:g}" for value in pulse_frequencies) + " Hz")
 
         row = col.row(align=True)
         row_split = row.split(factor=0.9, align=True)

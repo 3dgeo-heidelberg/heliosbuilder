@@ -7,7 +7,6 @@ import numpy as np
 
 LIVE_PREVIEW_PERIOD_SECONDS = 0.25
 LIVE_PREVIEW_VOXEL_SIZE = 0.10
-LIVE_PREVIEW_MAX_POINTS = 250_000
 
 
 @dataclass
@@ -64,6 +63,7 @@ class SurveySnapshot:
     output_dir: str
     output_format: str
     verbosity: str
+    max_preview_points: int
     scanner_mount: ScannerMountSnapshot | None = None
     trajectory: np.ndarray | None = None
 
@@ -373,16 +373,69 @@ def run_survey(snapshot, preview_callback=None):
             SurveyHook,
         )
 
+        max_preview_points = max(1, int(snapshot.max_preview_points))
         seen_voxels = set()
+        final_points = np.empty((0, 3), dtype=np.float32)
+        final_times = np.empty((0,), dtype=np.float64)
+        measurement_count = 0
+        random_generator = np.random.default_rng(0)
 
         def preview_hook(context, measurements, trajectories):
+            nonlocal final_points, final_times, measurement_count
+
+            preview_callback(
+                None,
+                None,
+                progress_time=getattr(context, "sim_time_s", None),
+            )
             if measurements is None or len(measurements) == 0:
-                return
-            if len(seen_voxels) >= LIVE_PREVIEW_MAX_POINTS:
                 return
 
             positions = np.asarray(measurements["position"], dtype=np.float64)
             times = np.asarray(measurements["gps_time"], dtype=np.float64)
+
+            fill_count = min(
+                max_preview_points - len(final_points),
+                len(positions),
+            )
+            if fill_count > 0:
+                final_points = np.concatenate((
+                    final_points,
+                    np.asarray(positions[:fill_count], dtype=np.float32),
+                ))
+                final_times = np.concatenate((
+                    final_times,
+                    np.asarray(times[:fill_count], dtype=np.float64),
+                ))
+
+            remaining_count = len(positions) - fill_count
+            if remaining_count > 0:
+                seen_before_remaining = measurement_count + fill_count
+                population_sizes = np.arange(
+                    seen_before_remaining + 1,
+                    seen_before_remaining + remaining_count + 1,
+                    dtype=np.float64,
+                )
+                slots = (
+                    random_generator.random(remaining_count) * population_sizes
+                ).astype(np.int64)
+                candidates = np.flatnonzero(slots < max_preview_points)
+                if len(candidates) > 0:
+                    reverse_candidates = candidates[::-1]
+                    _, unique_indices = np.unique(
+                        slots[reverse_candidates],
+                        return_index=True,
+                    )
+                    candidates = reverse_candidates[unique_indices]
+                    reservoir_slots = slots[candidates]
+                    source_indices = fill_count + candidates
+                    final_points[reservoir_slots] = positions[source_indices]
+                    final_times[reservoir_slots] = times[source_indices]
+
+            measurement_count += len(positions)
+            if len(seen_voxels) >= max_preview_points:
+                return
+
             voxel_indices = np.floor(
                 positions / LIVE_PREVIEW_VOXEL_SIZE
             ).astype(np.int64)
@@ -399,7 +452,7 @@ def run_survey(snapshot, preview_callback=None):
                     continue
                 seen_voxels.add(voxel)
                 selected.append(index)
-                if len(seen_voxels) >= LIVE_PREVIEW_MAX_POINTS:
+                if len(seen_voxels) >= max_preview_points:
                     break
 
             if selected:
@@ -438,4 +491,16 @@ def run_survey(snapshot, preview_callback=None):
     point_clouds = tuple(
         sorted(path for path in result_dir.iterdir() if path.suffix.lower() == suffix)
     )
+    if preview_callback is not None:
+        final_progress_time = (
+            float(snapshot.trajectory["t"][-1])
+            if snapshot.trajectory is not None and len(snapshot.trajectory) > 0
+            else None
+        )
+        preview_callback(
+            final_points,
+            final_times,
+            replace=True,
+            progress_time=final_progress_time,
+        )
     return RunResult(output_dir=result_dir, point_clouds=point_clouds)

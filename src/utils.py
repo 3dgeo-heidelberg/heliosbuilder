@@ -868,6 +868,74 @@ def get_scanner_constraints(root_path, scanner_key):
     }
 
 
+_SETTING_SCANNER_VERTICAL_ANGLES = False
+
+
+def scanner_vertical_angles_are_being_set():
+    return _SETTING_SCANNER_VERTICAL_ANGLES
+
+
+def set_scene_scanner_vertical_angles(scene, minimum, maximum):
+    """Set both vertical limits without reacting to an intermediate pair."""
+    global _SETTING_SCANNER_VERTICAL_ANGLES
+
+    previous = _SETTING_SCANNER_VERTICAL_ANGLES
+    _SETTING_SCANNER_VERTICAL_ANGLES = True
+    try:
+        scene.scannerStgs_min_vertical_angle = float(minimum)
+        scene.scannerStgs_max_vertical_angle = float(maximum)
+    finally:
+        _SETTING_SCANNER_VERTICAL_ANGLES = previous
+
+
+def limit_scanner_vertical_angles(
+    root_path,
+    scanner_key,
+    minimum,
+    maximum,
+    anchor=None,
+):
+    """Limit a vertical interval to the selected scanner effective span."""
+    original_minimum = float(minimum)
+    original_maximum = float(maximum)
+    minimum = min(max(original_minimum, -90.0), 90.0)
+    maximum = min(max(original_maximum, -90.0), 90.0)
+
+    if minimum > maximum:
+        if anchor == "maximum":
+            minimum = maximum
+        else:
+            maximum = minimum
+
+    half_span = get_scanner_constraints(root_path, scanner_key).get(
+        "scan_angle_max",
+        float("nan"),
+    )
+    if math.isfinite(half_span) and half_span > 0.0:
+        maximum_span = 2.0 * half_span
+        if maximum - minimum > maximum_span:
+            if anchor == "maximum":
+                minimum = maximum - maximum_span
+            elif anchor == "minimum":
+                maximum = minimum + maximum_span
+            else:
+                center = (minimum + maximum) * 0.5
+                minimum = center - half_span
+                maximum = center + half_span
+                if minimum < -90.0:
+                    maximum += -90.0 - minimum
+                    minimum = -90.0
+                elif maximum > 90.0:
+                    minimum -= maximum - 90.0
+                    maximum = 90.0
+
+    changed = not (
+        math.isclose(minimum, original_minimum, abs_tol=1e-9)
+        and math.isclose(maximum, original_maximum, abs_tol=1e-9)
+    )
+    return minimum, maximum, changed
+
+
 def get_scanner_pulse_frequency_items(self, context):
     scene = getattr(context, "scene", None) or getattr(bpy.context, "scene", None)
     if scene is None:

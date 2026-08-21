@@ -136,6 +136,38 @@ def update_scanner_settings(self, context):
     ScannerSettingsToPlatformOperator.execute(self, context)
 
 
+def update_scanner_min_vertical_angle(self, context):
+    if platform_sync_suppressed() or scanner_vertical_angles_are_being_set():
+        return
+
+    scene = context.scene
+    minimum, maximum, _changed = limit_scanner_vertical_angles(
+        scene.helios_root,
+        scene.scannerStgs_name,
+        scene.scannerStgs_min_vertical_angle,
+        scene.scannerStgs_max_vertical_angle,
+        anchor="maximum",
+    )
+    set_scene_scanner_vertical_angles(scene, minimum, maximum)
+    update_scanner_settings(self, context)
+
+
+def update_scanner_max_vertical_angle(self, context):
+    if platform_sync_suppressed() or scanner_vertical_angles_are_being_set():
+        return
+
+    scene = context.scene
+    minimum, maximum, _changed = limit_scanner_vertical_angles(
+        scene.helios_root,
+        scene.scannerStgs_name,
+        scene.scannerStgs_min_vertical_angle,
+        scene.scannerStgs_max_vertical_angle,
+        anchor="minimum",
+    )
+    set_scene_scanner_vertical_angles(scene, minimum, maximum)
+    update_scanner_settings(self, context)
+
+
 def update_scanner_pulse_frequency_choice(self, context):
     try:
         pulse_frequency = int(context.scene.scannerStgs_pulse_freq_choice)
@@ -577,6 +609,13 @@ def register():
         default='LAZ' if 'LAZ' in output_format_identifiers else output_format_items[0][0],
     )
     scene.helios_live_checkbox = BoolProperty(name="Helios++ Live", default=False, description="Show a live point preview during direct runs; generated scripts use the HELIOS++ live viewer.")
+    scene.helios_live_max_points = IntProperty(
+        name="Maximum preview points",
+        description="Maximum number of points displayed by the live and completed previews",
+        default=500_000,
+        min=1,
+        soft_max=1_000_000,
+    )
 
     scene.waypoints = CollectionProperty(type=WaypointItem)
     scene.trajectory_curve = PointerProperty(
@@ -609,8 +648,8 @@ def register():
     scene.scannerStgs_max_duration = FloatProperty(name="Max scan duration", default=0.00, min=0.00, update=update_scanner_settings, description="Maximum duration of each scan in seconds. A value of 0 disables the duration limit.")
     scene.scannerStgs_pulse_freq = IntProperty(name="Pulse Frequency", default=get_scanner_setting_default("pulse_frequency", 300000), update=update_scanner_settings, description="Pulse repetition frequency: number of laser pulses per second")
     scene.scannerStgs_scan_angle = FloatProperty(name="Half Scan Angle", default=get_scanner_setting_default("scan_angle", 0.0), update=update_scanner_settings, description="(Vertical) half scan angle in degrees. A Scan Angle of 30 corresponds to ± 30° (60° swath)")
-    scene.scannerStgs_min_vertical_angle = FloatProperty(name="Min Vertical Angle", default=-40, min=-90, max=90, update=update_scanner_settings, description="Independent minimum and maximum vertical scan angle. Can be positive or negative. Scan Angle=30 would correspond to 'Min Vertical Angle'=-30 and 'Max Vertical Angle' = 30")
-    scene.scannerStgs_max_vertical_angle = FloatProperty(name="Max Vertical Angle", default=60, min=-90, max=90, update=update_scanner_settings, description="Independent minimum and maximum vertical scan angle. Can be positive or negative. Scan Angle=30 would correspond to 'Min Vertical Angle'=-30 and 'Max Vertical Angle' = 30")
+    scene.scannerStgs_min_vertical_angle = FloatProperty(name="Min Vertical Angle", default=-40, min=-90, max=90, update=update_scanner_min_vertical_angle, description="Independent minimum and maximum vertical scan angle. Can be positive or negative. Scan Angle=30 would correspond to 'Min Vertical Angle'=-30 and 'Max Vertical Angle' = 30")
+    scene.scannerStgs_max_vertical_angle = FloatProperty(name="Max Vertical Angle", default=60, min=-90, max=90, update=update_scanner_max_vertical_angle, description="Independent minimum and maximum vertical scan angle. Can be positive or negative. Scan Angle=30 would correspond to 'Min Vertical Angle'=-30 and 'Max Vertical Angle' = 30")
     scene.scannerStgs_scan_freq = FloatProperty(name="Scan Frequency", default=get_scanner_setting_default("scan_frequency", 200.0), update=update_scanner_settings, description="Number of scan lines per second")
     scene.scannerStgs_beam_divergence_angle = FloatProperty(name="Beam Divergence Angle", default=get_scanner_setting_default("beam_divergence_angle", 0.003), update=update_scanner_settings, precision=5, description="The 1/e² beam divergence full-angle from HELIOS ScannerSettings.")
     scene.scannerStgs_trajectory_time_interval = FloatProperty(name="Trajectory Time Interval", default=get_scanner_setting_default("trajectory_time_interval", 0.01), update=update_scanner_settings, description="Time interval for the trajectory output file. If this is set to 0, no trajectory is written. For a measurement frequency of 100 Hz, enter 0.01")
@@ -742,7 +781,8 @@ def unregister():
 
     scene_properties = (
         "helios_root", "helios_platform_type", "verbosity_dropdown",
-        "format_dropdown", "helios_live_checkbox", "waypoints", "trajectory_curve", "platform_mode",
+        "format_dropdown", "helios_live_checkbox", "helios_live_max_points",
+        "waypoints", "trajectory_curve", "platform_mode",
         "platform_speed", "tripod_x", "tripod_y", "tripod_z", "scannerStgs_name",
         "scanner_info_type", "scanner_info_family", "scanner_info_optics_type",
         "scannerStgs_advanced_enabled", "scannerStgs_head_rotation",

@@ -57,7 +57,8 @@ _DIRECT_RUN_PREVIEW_BATCH = None
 _DIRECT_RUN_PREVIEW_SHADER = None
 _DIRECT_RUN_PREVIEW_HANDLE = None
 _DIRECT_RUN_PREVIEW_ENABLED = False
-_DIRECT_RUN_PREVIEW_MAX_POINTS = 250_000
+_DIRECT_RUN_PREVIEW_POINT_LIMIT = 0
+_DIRECT_RUN_PREVIEW_ANIMATION = None
 _DIRECT_RUN_STATE = {
     "running": False,
     "status": "Idle",
@@ -184,8 +185,10 @@ def clear_direct_run_preview(remove_handler=False):
     global _DIRECT_RUN_PREVIEW_SHADER
     global _DIRECT_RUN_PREVIEW_HANDLE
     global _DIRECT_RUN_PREVIEW_ENABLED
+    global _DIRECT_RUN_PREVIEW_ANIMATION
 
     _DIRECT_RUN_PREVIEW_ENABLED = False
+    _DIRECT_RUN_PREVIEW_ANIMATION = None
 
     while True:
         try:
@@ -211,11 +214,15 @@ def clear_direct_run_preview(remove_handler=False):
         _DIRECT_RUN_PREVIEW_HANDLE = None
 
 
-def start_direct_run_preview():
+def start_direct_run_preview(max_points, animation=None):
     global _DIRECT_RUN_PREVIEW_HANDLE
     global _DIRECT_RUN_PREVIEW_ENABLED
+    global _DIRECT_RUN_PREVIEW_POINT_LIMIT
+    global _DIRECT_RUN_PREVIEW_ANIMATION
 
     clear_direct_run_preview(remove_handler=True)
+    _DIRECT_RUN_PREVIEW_POINT_LIMIT = max(1, int(max_points))
+    _DIRECT_RUN_PREVIEW_ANIMATION = animation
     _DIRECT_RUN_PREVIEW_HANDLE = bpy.types.SpaceView3D.draw_handler_add(
         draw_direct_run_preview,
         (),
@@ -225,16 +232,45 @@ def start_direct_run_preview():
     _DIRECT_RUN_PREVIEW_ENABLED = True
 
 
-def enqueue_direct_run_preview(points, times):
-    if not _DIRECT_RUN_PREVIEW_ENABLED or points is None or len(points) == 0:
+def enqueue_direct_run_preview(
+    points,
+    times,
+    replace=False,
+    progress_time=None,
+):
+    if not _DIRECT_RUN_PREVIEW_ENABLED:
+        return
+    if points is None:
+        if progress_time is None:
+            return
+        points = np.empty((0, 3), dtype=np.float32)
+        times = np.empty((0,), dtype=np.float64)
+    elif len(points) == 0 and not replace and progress_time is None:
         return
 
     _DIRECT_RUN_PREVIEW_QUEUE.put_nowait(
         (
             np.ascontiguousarray(points, dtype=np.float32),
             np.ascontiguousarray(times, dtype=np.float64),
+            bool(replace),
+            None if progress_time is None else float(progress_time),
         )
     )
+
+
+def update_direct_run_preview_frame(progress_time):
+    if progress_time is None or _DIRECT_RUN_PREVIEW_ANIMATION is None:
+        return
+    if not math.isfinite(progress_time):
+        return
+
+    start_frame, end_frame, fps = _DIRECT_RUN_PREVIEW_ANIMATION
+    frame = min(
+        max(start_frame + max(progress_time, 0.0) * fps, start_frame),
+        end_frame,
+    )
+    whole_frame = math.floor(frame)
+    bpy.context.scene.frame_set(whole_frame, subframe=frame - whole_frame)
 
 
 def drain_direct_run_preview():
@@ -245,24 +281,40 @@ def drain_direct_run_preview():
 
     point_chunks = []
     time_chunks = []
+    replace_preview = False
+    latest_progress_time = None
     while True:
         try:
-            points, times = _DIRECT_RUN_PREVIEW_QUEUE.get_nowait()
-            point_chunks.append(points)
-            time_chunks.append(times)
+            points, times, replace, progress_time = (
+                _DIRECT_RUN_PREVIEW_QUEUE.get_nowait()
+            )
+            if progress_time is not None:
+                latest_progress_time = progress_time
+            if replace:
+                point_chunks.clear()
+                time_chunks.clear()
+                replace_preview = True
+            if len(points) > 0 or replace:
+                point_chunks.append(points)
+                time_chunks.append(times)
         except queue.Empty:
             break
 
+    update_direct_run_preview_frame(latest_progress_time)
     if not point_chunks:
         return
 
-    remaining = _DIRECT_RUN_PREVIEW_MAX_POINTS - len(_DIRECT_RUN_PREVIEW_POINTS)
+    remaining = (
+        _DIRECT_RUN_PREVIEW_POINT_LIMIT
+        if replace_preview
+        else _DIRECT_RUN_PREVIEW_POINT_LIMIT - len(_DIRECT_RUN_PREVIEW_POINTS)
+    )
     if remaining <= 0:
         return
 
     incoming_points = np.concatenate(point_chunks, axis=0)[:remaining]
     incoming_times = np.concatenate(time_chunks, axis=0)[:remaining]
-    if len(_DIRECT_RUN_PREVIEW_POINTS) == 0:
+    if replace_preview or len(_DIRECT_RUN_PREVIEW_POINTS) == 0:
         _DIRECT_RUN_PREVIEW_POINTS = incoming_points
         _DIRECT_RUN_PREVIEW_TIMES = incoming_times
     else:
@@ -1845,7 +1897,13 @@ class SetRotationAnglesFromSelectionOperator(bpy.types.Operator):
             self.report({'ERROR'}, "Select a platform object.")
             return {'CANCELLED'}
 
-        origin, _yaw = helios_utils.get_platform_scanner_origin(platform_obj, scene)
+        origin, scanner_orientation, _beam_origin = (
+            helios_utils.get_platform_scanner_preview_transform(
+                platform_obj,
+                scene,
+                platform_obj.get("scannerStgs_name", scene.scannerStgs_name),
+            )
+        )
         targets = [
             obj for obj in context.selected_objects
             if obj != platform_obj
@@ -1918,24 +1976,9 @@ class SetRotationAnglesFromSelectionOperator(bpy.types.Operator):
             self.report({'INFO'}, "Scanner mount aimed at selection.")
             return {'FINISHED'}
 
-        mount_obj = helios_utils.find_scanner_mount(platform_obj)
-        if mount_obj is not None:
-            _position, actual_quaternion, _scale = mount_obj.matrix_local.decompose()
-            actual_rotation = actual_quaternion.to_matrix()
-            default_rotation = helios_utils.scanner_mount_preset_rotation(
-                scene,
-                platform_obj,
-                platform_obj.get("platform_mode", scene.platform_mode),
-            )
-            platform_rotation = platform_obj.matrix_world.to_3x3().normalized()
-            angle_reference = (
-                platform_rotation
-                @ default_rotation
-                @ actual_rotation.inverted_safe()
-                @ platform_rotation.inverted_safe()
-            )
-            coords = coords @ np.asarray(angle_reference).T
-            edge_midpoints = edge_midpoints @ np.asarray(angle_reference).T
+        world_to_scanner = scanner_orientation.inverted_safe()
+        coords = coords @ np.asarray(world_to_scanner).T
+        edge_midpoints = edge_midpoints @ np.asarray(world_to_scanner).T
 
         # 4. Convert mount-relative vectors to HELIOS scanner angles.
         # Horizontal angles are counter-clockwise with 0 at +Y.
@@ -1971,13 +2014,37 @@ class SetRotationAnglesFromSelectionOperator(bpy.types.Operator):
         final_v_min -= 5                                             # Add small buffer of 5 deg
         final_v_max += 5                                             # Add small buffer of 5 deg
 
+        scanner_key = platform_obj.get(
+            "scannerStgs_name",
+            scene.scannerStgs_name,
+        )
+        final_v_min, final_v_max, vertical_limited = (
+            helios_utils.limit_scanner_vertical_angles(
+                scene.helios_root,
+                scanner_key,
+                final_v_min,
+                final_v_max,
+            )
+        )
+
         # Apply
         scene.scannerStgs_rotation_start_angle = final_h_start
         scene.scannerStgs_rotation_stop_angle = final_h_stop
-        scene.scannerStgs_min_vertical_angle = final_v_min
-        scene.scannerStgs_max_vertical_angle = final_v_max
-        
-        self.report({'INFO'}, f"Rotation angles set: Start={final_h_start:.2f}°, Stop={final_h_stop:.2f}°")
+        helios_utils.set_scene_scanner_vertical_angles(
+            scene,
+            final_v_min,
+            final_v_max,
+        )
+        ScannerSettingsToPlatformOperator.execute(self, context)
+
+        level = {"WARNING"} if vertical_limited else {"INFO"}
+        message = f"Rotation angles set: Start={final_h_start:.2f}°, Stop={final_h_stop:.2f}°"
+        if vertical_limited:
+            message += (
+                f"; vertical range limited to "
+                f"{final_v_min:.2f}°–{final_v_max:.2f}°"
+            )
+        self.report(level, message)
         return {'FINISHED'}
 
 class ScannerSettingsToPlatformOperator(bpy.types.Operator):
@@ -2875,6 +2942,7 @@ class RunHeliosDirectOperator(bpy.types.Operator):
 
         platform_mode = next(iter(platform_modes))
         trajectory = None
+        animation_frame_range = None
         if platform_mode in {"MLS", "ALS"}:
             if len(platform_objects) != 1:
                 self.report(
@@ -2883,7 +2951,10 @@ class RunHeliosDirectOperator(bpy.types.Operator):
                 )
                 return {'CANCELLED'}
             platform_object = platform_objects[0]
-            if helios_utils.get_object_animation_frame_range(platform_object) is None:
+            animation_frame_range = (
+                helios_utils.get_object_animation_frame_range(platform_object)
+            )
+            if animation_frame_range is None:
                 self.report(
                     {'ERROR'},
                     "The MLS or ALS platform must have an animated trajectory.",
@@ -2951,6 +3022,7 @@ class RunHeliosDirectOperator(bpy.types.Operator):
 
         output_dir = absolute_blender_path(context.scene.helios_root, "//output")
         os.makedirs(output_dir, exist_ok=True)
+        max_preview_points = max(1, int(context.scene.helios_live_max_points))
         snapshot = helios_memory.SurveySnapshot(
             scanner_name=next(iter(scanner_names)),
             platform_name=next(iter(platform_names)),
@@ -2961,10 +3033,20 @@ class RunHeliosDirectOperator(bpy.types.Operator):
             verbosity=context.scene.verbosity_dropdown,
             scanner_mount=scanner_mount,
             trajectory=trajectory,
+            max_preview_points=max_preview_points,
         )
         preview_callback = None
         if context.scene.helios_live_checkbox:
-            start_direct_run_preview()
+            preview_animation = None
+            if platform_mode == "MLS" and animation_frame_range is not None:
+                fps_base = context.scene.render.fps_base or 1.0
+                fps = context.scene.render.fps / fps_base
+                preview_animation = (
+                    math.floor(animation_frame_range[0]),
+                    math.ceil(animation_frame_range[1]),
+                    fps if fps > 0.0 else 24.0,
+                )
+            start_direct_run_preview(max_preview_points, preview_animation)
             preview_callback = enqueue_direct_run_preview
         else:
             clear_direct_run_preview(remove_handler=True)
