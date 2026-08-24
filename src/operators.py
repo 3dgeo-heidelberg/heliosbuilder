@@ -49,6 +49,7 @@ HELIOS_SCRIPT_METADATA_END = "# HELIOS_BUILDER_METADATA_END"
 
 _DIRECT_RUN_LOCK = threading.Lock()
 _DIRECT_RUN_THREAD = None
+_DIRECT_RUN_CANCEL_EVENT = threading.Event()
 _DIRECT_RUN_PREVIEW_QUEUE = queue.Queue()
 _DIRECT_RUN_PREVIEW_POINTS = np.empty((0, 3), dtype=np.float32)
 _DIRECT_RUN_PREVIEW_TIMES = np.empty((0,), dtype=np.float64)
@@ -304,19 +305,12 @@ def drain_direct_run_preview():
     if not point_chunks:
         return
 
-    remaining = (
-        _DIRECT_RUN_PREVIEW_POINT_LIMIT
-        if replace_preview
-        else _DIRECT_RUN_PREVIEW_POINT_LIMIT - len(_DIRECT_RUN_PREVIEW_POINTS)
-    )
-    if remaining <= 0:
-        return
-
-    incoming_points = np.concatenate(point_chunks, axis=0)[:remaining]
-    incoming_times = np.concatenate(time_chunks, axis=0)[:remaining]
-    if replace_preview or len(_DIRECT_RUN_PREVIEW_POINTS) == 0:
-        _DIRECT_RUN_PREVIEW_POINTS = incoming_points
-        _DIRECT_RUN_PREVIEW_TIMES = incoming_times
+    point_limit = _DIRECT_RUN_PREVIEW_POINT_LIMIT
+    incoming_points = np.concatenate(point_chunks, axis=0)
+    incoming_times = np.concatenate(time_chunks, axis=0)
+    if replace_preview:
+        _DIRECT_RUN_PREVIEW_POINTS = incoming_points[:point_limit]
+        _DIRECT_RUN_PREVIEW_TIMES = incoming_times[:point_limit]
     else:
         _DIRECT_RUN_PREVIEW_POINTS = np.concatenate(
             (_DIRECT_RUN_PREVIEW_POINTS, incoming_points),
@@ -326,6 +320,9 @@ def drain_direct_run_preview():
             (_DIRECT_RUN_PREVIEW_TIMES, incoming_times),
             axis=0,
         )
+        if len(_DIRECT_RUN_PREVIEW_POINTS) > point_limit:
+            _DIRECT_RUN_PREVIEW_POINTS = _DIRECT_RUN_PREVIEW_POINTS[-point_limit:]
+            _DIRECT_RUN_PREVIEW_TIMES = _DIRECT_RUN_PREVIEW_TIMES[-point_limit:]
 
     _DIRECT_RUN_PREVIEW_COLORS = direct_run_preview_colors(
         _DIRECT_RUN_PREVIEW_TIMES
@@ -2868,12 +2865,22 @@ def snapshot_survey_leg(platform_object, scene):
     )
 
 
-def run_helios_memory_worker(snapshot, preview_callback=None):
+def run_helios_memory_worker(snapshot, preview_callback=None, cancel_event=None):
     try:
         result = helios_memory.run_survey(
             snapshot,
             preview_callback=preview_callback,
+            cancel_event=cancel_event,
         )
+    except helios_memory.SurveyCancelled:
+        update_direct_run_state(
+            running=False,
+            status="Cancelled",
+            error="",
+            result="",
+            finished_at=time.monotonic(),
+        )
+        return
     except Exception:
         error = traceback.format_exc()
         print(error)
@@ -3081,9 +3088,10 @@ class RunHeliosDirectOperator(bpy.types.Operator):
             cancel_requested=False,
             preview_points=0,
         )
+        _DIRECT_RUN_CANCEL_EVENT.clear()
         _DIRECT_RUN_THREAD = threading.Thread(
             target=run_helios_memory_worker,
-            args=(snapshot, preview_callback),
+            args=(snapshot, preview_callback, _DIRECT_RUN_CANCEL_EVENT),
             name="HELIOSInMemoryRun",
             daemon=True,
         )
@@ -3097,7 +3105,7 @@ class RunHeliosDirectOperator(bpy.types.Operator):
 
 
 class CancelHeliosDirectOperator(bpy.types.Operator):
-    """Cancellation is unavailable for the in-process runner."""
+    """Stop the running survey and discard its partial output."""
 
     bl_idname = "wm.cancel_helios_direct"
     bl_label = "Cancel HELIOS++"
@@ -3105,8 +3113,12 @@ class CancelHeliosDirectOperator(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        cls.poll_message_set("In-process HELIOS runs cannot currently be cancelled.")
-        return False
+        state = get_direct_run_state()
+        return state["running"] and not state["cancel_requested"]
 
     def execute(self, context):
-        return {'CANCELLED'}
+        _DIRECT_RUN_CANCEL_EVENT.set()
+        update_direct_run_state(status="Stopping", cancel_requested=True)
+        clear_direct_run_preview(remove_handler=True)
+        self.report({'INFO'}, "Stopping HELIOS++ simulation.")
+        return {'FINISHED'}

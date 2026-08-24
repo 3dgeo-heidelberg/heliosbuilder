@@ -1,12 +1,28 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import shutil
 import xml.etree.ElementTree as ET
 
 import numpy as np
 
 LIVE_PREVIEW_PERIOD_SECONDS = 0.25
 LIVE_PREVIEW_VOXEL_SIZE = 0.10
+
+
+class SurveyCancelled(RuntimeError):
+    """Raised after a cancelled survey has stopped and its output is removed."""
+
+
+def _remove_cancelled_result(base_output_dir, result_dir):
+    base_output_dir = Path(base_output_dir).resolve()
+    result_dir = Path(result_dir).resolve()
+    if result_dir.parent != base_output_dir:
+        raise RuntimeError(
+            f"Refusing to remove unexpected survey directory: {result_dir}"
+        )
+    if result_dir.exists():
+        shutil.rmtree(result_dir)
 
 
 @dataclass
@@ -348,7 +364,7 @@ def validate_survey_configuration(
             )
 
 
-def run_survey(snapshot, preview_callback=None):
+def run_survey(snapshot, preview_callback=None, cancel_event=None):
     import helios
 
     if snapshot.output_format not in {"LAS", "LAZ", "XYZ"}:
@@ -364,14 +380,34 @@ def run_survey(snapshot, preview_callback=None):
         trajectory=snapshot.trajectory,
     )
 
-    callbacks = ()
-    if preview_callback is not None:
+    callbacks = []
+    cancelled_output_path = None
+    if cancel_event is not None or preview_callback is not None:
         from helios.callbacks import (
             HookEndOfLegPolicy,
             HookPayload,
             HookPoint,
             SurveyHook,
         )
+
+    if cancel_event is not None:
+        def cancel_hook(context, measurements, trajectories):
+            nonlocal cancelled_output_path
+            if cancel_event.is_set():
+                cancelled_output_path = getattr(context, "output_path", "")
+                raise SurveyCancelled("HELIOS++ survey cancelled.")
+
+        callbacks.append(
+            SurveyHook(
+                point=HookPoint.SIM_TIME_PERIODIC,
+                callback=cancel_hook,
+                barrier=False,
+                payload=HookPayload.METADATA_ONLY,
+                period=LIVE_PREVIEW_PERIOD_SECONDS,
+            )
+        )
+
+    if preview_callback is not None:
 
         max_preview_points = max(1, int(snapshot.max_preview_points))
         seen_voxels = set()
@@ -434,7 +470,7 @@ def run_survey(snapshot, preview_callback=None):
 
             measurement_count += len(positions)
             if len(seen_voxels) >= max_preview_points:
-                return
+                seen_voxels.clear()
 
             voxel_indices = np.floor(
                 positions / LIVE_PREVIEW_VOXEL_SIZE
@@ -461,7 +497,7 @@ def run_survey(snapshot, preview_callback=None):
                     np.ascontiguousarray(times[selected], dtype=np.float64),
                 )
 
-        callbacks = (
+        callbacks.append(
             SurveyHook(
                 point=HookPoint.SIM_TIME_PERIODIC,
                 callback=preview_hook,
@@ -470,23 +506,35 @@ def run_survey(snapshot, preview_callback=None):
                 end_of_leg_policy=HookEndOfLegPolicy.FLUSH,
                 sim_time=0.0,
                 period=LIVE_PREVIEW_PERIOD_SECONDS,
-            ),
+            )
         )
 
     output_dir = Path(snapshot.output_dir)
-    result_dir = Path(
-        survey.run(
-            format=helios.OutputFormat[snapshot.output_format],
-            output_dir=output_dir,
-            verbosity=helios.LogVerbosity[snapshot.verbosity],
-            progressbar=helios.ProgressBarStrategy.NONE,
-            log_file=False,
-            write_waveform=False,
-            write_pulse=False,
-            callbacks=callbacks,
-            live=False,
+    try:
+        result_dir = Path(
+            survey.run(
+                format=helios.OutputFormat[snapshot.output_format],
+                output_dir=output_dir,
+                verbosity=helios.LogVerbosity[snapshot.verbosity],
+                progressbar=helios.ProgressBarStrategy.NONE,
+                log_file=False,
+                write_waveform=False,
+                write_pulse=False,
+                callbacks=tuple(callbacks),
+                live=False,
+            )
         )
-    )
+    except SurveyCancelled:
+        if cancelled_output_path:
+            _remove_cancelled_result(
+                output_dir,
+                Path(cancelled_output_path).parent,
+            )
+        raise
+
+    if cancel_event is not None and cancel_event.is_set():
+        _remove_cancelled_result(output_dir, result_dir)
+        raise SurveyCancelled("HELIOS++ survey cancelled.")
     suffix = f".{snapshot.output_format.lower()}"
     point_clouds = tuple(
         sorted(path for path in result_dir.iterdir() if path.suffix.lower() == suffix)

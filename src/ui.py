@@ -548,9 +548,16 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
         col.scale_y = 1.5
         row = col.row(align=True)
         row.operator(CreateHeliosScriptOperator.bl_idname, text="Create", icon='FILE_SCRIPT')
-        run_row = row.row(align=True)
-        run_row.enabled = not state["running"]
-        run_row.operator(RunHeliosDirectOperator.bl_idname, text="Run", icon='PLAY')
+        if state["running"]:
+            stop_row = row.row(align=True)
+            stop_row.enabled = not state["cancel_requested"]
+            stop_row.operator(
+                CancelHeliosDirectOperator.bl_idname,
+                text="Stopping..." if state["cancel_requested"] else "Stop",
+                icon='CANCEL',
+            )
+        else:
+            row.operator(RunHeliosDirectOperator.bl_idname, text="Run", icon='PLAY')
 
         if state["running"]:
             status_row = layout.row(align=True)
