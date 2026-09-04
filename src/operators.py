@@ -71,6 +71,7 @@ _DIRECT_RUN_STATE = {
     "finished_at": 0.0,
     "cancel_requested": False,
     "preview_points": 0,
+    "progress": 0.0,
 }
 
 
@@ -2871,6 +2872,9 @@ def run_helios_memory_worker(snapshot, preview_callback=None, cancel_event=None)
             snapshot,
             preview_callback=preview_callback,
             cancel_event=cancel_event,
+            progress_callback=lambda progress: update_direct_run_state(
+                progress=float(progress),
+            ),
         )
     except helios_memory.SurveyCancelled:
         update_direct_run_state(
@@ -3087,6 +3091,7 @@ class RunHeliosDirectOperator(bpy.types.Operator):
             finished_at=0.0,
             cancel_requested=False,
             preview_points=0,
+            progress=0.0,
         )
         _DIRECT_RUN_CANCEL_EVENT.clear()
         _DIRECT_RUN_THREAD = threading.Thread(

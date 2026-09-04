@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ENV_NAME="${HELIOS_CONDA_ENV:-heliosbuilder}"
-BLENDER_COMMAND="${BLENDER_BIN:-blender}"
+BLENDER_COMMAND="${BLENDER_BIN:-blender52}"
 
 find_conda() {
     local candidate

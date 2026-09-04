@@ -364,7 +364,12 @@ def validate_survey_configuration(
             )
 
 
-def run_survey(snapshot, preview_callback=None, cancel_event=None):
+def run_survey(
+    snapshot,
+    preview_callback=None,
+    cancel_event=None,
+    progress_callback=None,
+):
     import helios
 
     if snapshot.output_format not in {"LAS", "LAZ", "XYZ"}:
@@ -382,7 +387,11 @@ def run_survey(snapshot, preview_callback=None, cancel_event=None):
 
     callbacks = []
     cancelled_output_path = None
-    if cancel_event is not None or preview_callback is not None:
+    if (
+        cancel_event is not None
+        or preview_callback is not None
+        or progress_callback is not None
+    ):
         from helios.callbacks import (
             HookEndOfLegPolicy,
             HookPayload,
@@ -390,17 +399,19 @@ def run_survey(snapshot, preview_callback=None, cancel_event=None):
             SurveyHook,
         )
 
-    if cancel_event is not None:
-        def cancel_hook(context, measurements, trajectories):
+    if cancel_event is not None or progress_callback is not None:
+        def status_hook(context, measurements, trajectories):
             nonlocal cancelled_output_path
-            if cancel_event.is_set():
+            if progress_callback is not None:
+                progress_callback(getattr(context, "survey_progress", 0.0))
+            if cancel_event is not None and cancel_event.is_set():
                 cancelled_output_path = getattr(context, "output_path", "")
                 raise SurveyCancelled("HELIOS++ survey cancelled.")
 
         callbacks.append(
             SurveyHook(
                 point=HookPoint.SIM_TIME_PERIODIC,
-                callback=cancel_hook,
+                callback=status_hook,
                 barrier=False,
                 payload=HookPayload.METADATA_ONLY,
                 period=LIVE_PREVIEW_PERIOD_SECONDS,
@@ -535,6 +546,9 @@ def run_survey(snapshot, preview_callback=None, cancel_event=None):
     if cancel_event is not None and cancel_event.is_set():
         _remove_cancelled_result(output_dir, result_dir)
         raise SurveyCancelled("HELIOS++ survey cancelled.")
+    if progress_callback is not None:
+        progress_callback(100.0)
+
     suffix = f".{snapshot.output_format.lower()}"
     point_clouds = tuple(
         sorted(path for path in result_dir.iterdir() if path.suffix.lower() == suffix)

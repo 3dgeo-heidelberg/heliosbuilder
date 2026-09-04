@@ -542,6 +542,10 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
             else state["finished_at"]
         )
         elapsed = max(0.0, elapsed_end - state["started_at"])
+        if elapsed >= 60.0:
+            elapsed_text = f"{int(elapsed // 60)} m {elapsed % 60:04.1f} s"
+        else:
+            elapsed_text = f"{elapsed:.1f} s"
 
         layout.label(text="HELIOS++ Survey")
         col = layout.column()
@@ -561,7 +565,13 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
 
         if state["running"]:
             status_row = layout.row(align=True)
-            status_row.label(text=f"{state['status']}: {elapsed:.1f} s", icon='TIME')
+            status_row.label(text=f"{state['status']}: {elapsed_text}", icon='TIME')
+            progress = min(max(float(state.get("progress", 0.0)) / 100.0, 0.0), 1.0)
+            layout.progress(
+                factor=progress,
+                type='BAR',
+                text=f"{progress * 100:.0f}%",
+            )
             if state.get("preview_points", 0):
                 layout.label(
                     text=f"Preview: {state['preview_points']:,} points",
