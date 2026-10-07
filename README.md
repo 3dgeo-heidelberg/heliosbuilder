@@ -26,6 +26,8 @@ In a compact Blender add-on, create your own scene and run the survey diretly in
 
 2. Set up the conda environment
 
+   The setup scripts download the matching HELIOS++ wheel from HeiBOX and install it automatically. An internet connection and `curl` are required.
+
    <details>
    <summary><strong>Linux</strong></summary>
 
