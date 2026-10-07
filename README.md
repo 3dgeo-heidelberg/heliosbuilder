@@ -4,6 +4,17 @@
 
 In a compact Blender add-on, create your own scene and run the survey diretly in Blender with a live preview. Also, generate survey scripts compatible with the [HELIOS++](https://github.com/3dgeo-heidelberg/helios) API.
 
+
+## 🗂️ Compatibility & Requirements
+
+**OS:** 
+![Linux](https://img.shields.io/badge/Linux-FCC624?logo=linux&logoColor=black) 
+![Windows](https://img.shields.io/badge/Windows-blue?logo=windows&logoColor=white)
+
+**Blender versions:**
+![Blender 5](https://img.shields.io/badge/Blender-5.0--5.2-orange?logo=blender&logoColor=white)
+
+
 ## 💻 Installation
 
 1. Clone the repository
@@ -15,45 +26,86 @@ In a compact Blender add-on, create your own scene and run the survey diretly in
 
 2. Set up the conda environment
 
-   Use the commands matching your Blender version:
+   <details>
+   <summary><strong>Linux</strong></summary>
 
-   * **Blender 5.0**
+      Use the commands matching your Blender version:
 
-     ```bash
-     conda env create -f src/wheels/environment_blender_5.0.yaml
-     conda init
-     conda activate heliosbuilder
-     ```
+      * **Blender 5.0**
 
-   * **Blender 5.1 or 5.2**
+      ```bash
+      src/wheels/environment_blender_5p0.sh
+      ```
 
-     ```bash
-     conda env create -f src/wheels/environment_blender_5.1_5.2.yaml
-     conda init
-     conda activate heliosbuilder
-     ```
+      * **Blender 5.1 or 5.2**
 
-4. Launch Blender
+      ```bash
+      src/wheels/environment_blender_5p1_5p2.sh
+      ```
 
-   For the HeliosBuilder to work, Blender needs to be launched from the dedicated conda environment `heliosbuilder`. Use the following shell script:
+   </details>
+
+   <details>
+   <summary><strong>Windows</strong></summary>
+
+      Use the commands matching your Blender version:
+
+      * **Blender 5.0**
+
+      ```bash
+      src\wheels\environment_blender_5p0.bat
+      ```
+
+      * **Blender 5.1 or 5.2**
+
+      ```bash
+      src\wheels\environment_blender_5p1_5p2.bat
+      ```
+   </details>
+
+
+3. Launch Blender
+
+   Blender needs to be launched from the dedicated conda environment. Use the following shell script depending on your OS:
+
+   <details>
+   <summary><strong>Linux</strong></summary>
 
    ```bash
-   ./launch_blender.sh
+   ./launch_blender_linux.sh
    ```
+   </details>
+
+   <details>
+   <summary><strong>Windows</strong></summary>
+
+   ```bash
+   ./launch_blender_windows.sh
+   ```
+
+   </details>
+
+
+   <details>
+   <summary> [!NOTE] If Blender is not detected automatically, provide the path to the Blender executable manually.</summary>
+
+   ```bash
+   ./launch_blender_linux.sh /path/to/blender-5.X/blender        # For Linux
+   ```
+
+   ```bash
+   launch_blender_windows.bat "D:\path\to\Blender\blender.exe"   # For Windows
+   ```
+
+   </details>
+
+
+4. Install the add-on
 
    * Drag & drop the addon into Blender (`HeliosBuilder.zip`)
    * The panel appears in the **3D Viewport Sidebar** under the name **HELIOS++**
    * Press `n` in the Blender 3D Viewport to toggle the sidebar
 
-
-## 🗂️ Compatibility & Requirements
-
-**OS:** 
-![Linux](https://img.shields.io/badge/Linux-FCC624?logo=linux&logoColor=black) 
-<!-- ![Windows](https://img.shields.io/badge/Windows-blue?logo=windows&logoColor=white) -->
-
-**Blender versions:**
-![Blender 5](https://img.shields.io/badge/Blender-5.0--5.2-orange?logo=blender&logoColor=white)
 
 ## 👥 UI Overview
 
