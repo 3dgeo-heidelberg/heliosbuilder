@@ -8,7 +8,7 @@ maintainer = "William Albert"
 type = "add-on"
 
 blender_version_min = "5.0.0"
-platforms = ["linux-x64"]
+platforms = ["linux-x64", "windows-x64"]
 
 license = [
   "SPDX:GPL-3.0-or-later",

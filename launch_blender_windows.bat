@@ -43,6 +43,11 @@ echo Blender Python: %PYTHON_VERSION%
 echo Using Conda environment: %ENV_NAME%
 
 call conda activate %ENV_NAME%
+if errorlevel 1 (
+    echo Error: Could not activate Conda environment %ENV_NAME%.
+    echo Run the matching environment setup script first.
+    exit /b 1
+)
 
 set "PYTHONPATH=%CONDA_PREFIX%\Lib\site-packages"
 set "PATH=%CONDA_PREFIX%\Library\bin;%CONDA_PREFIX%\Scripts;%PATH%"
