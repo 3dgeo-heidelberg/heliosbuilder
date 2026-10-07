@@ -80,18 +80,20 @@ In a compact Blender add-on, create your own scene and run the survey diretly in
    <summary><strong>Windows</strong></summary>
 
    ```bash
-   ./launch_blender_windows.sh
+   ./launch_blender_windows.bat
    ```
 
    </details>
 
 
-   [!NOTE] If Blender is not detected automatically, provide the path to the Blender executable manually.
-
+   _**Note:**_
+   
+   If Blender is not detected automatically, provide the path to the Blender executable manually.
+   
    ```bash
    ./launch_blender_linux.sh /path/to/blender-5.X/blender        # For Linux
    ```
-
+   
    ```bash
    launch_blender_windows.bat "D:\path\to\Blender\blender.exe"   # For Windows
    ```
