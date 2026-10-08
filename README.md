@@ -14,6 +14,8 @@ In a compact Blender add-on, create your own scene and run the survey diretly in
 **Blender versions:**
 ![Blender 5](https://img.shields.io/badge/Blender-5.0--5.2-orange?logo=blender&logoColor=white)
 
+![Conda](https://img.shields.io/badge/Conda-required-44A833?logo=anaconda&logoColor=white)
+
 
 ## 💻 Installation
 
@@ -82,23 +84,34 @@ In a compact Blender add-on, create your own scene and run the survey diretly in
    <summary><strong>Windows</strong></summary>
 
    ```bash
-   ./launch_blender_windows.bat
+   launch_blender_windows.bat
    ```
 
    </details>
 
 
-   _**Note:**_
    
-   If Blender is not detected automatically, provide the path to the Blender executable manually.
-   
-   ```bash
-   ./launch_blender_linux.sh /path/to/blender-5.X/blender        # For Linux
-   ```
-   
-   ```bash
-   launch_blender_windows.bat "D:\path\to\Blender\blender.exe"   # For Windows
-   ```
+   > **Note**
+   > 
+   > If Blender is not detected automatically, provide the path to the Blender executable manually.
+   >
+   > <details>
+   > <summary><strong>Linux</strong></summary>
+   >
+   > ```bash
+   > ./launch_blender_linux.sh /path/to/blender-5.X/blender
+   > ```
+   >
+   > </details>
+   >
+   > <details>
+   > <summary><strong>Windows</strong></summary>
+   >
+   > ```bash
+   > launch_blender_windows.bat "D:\path\to\Blender\blender.exe"
+   > ```
+   >
+   > </details>
 
 
 4. Install the add-on
