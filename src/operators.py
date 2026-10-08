@@ -350,6 +350,7 @@ def direct_run_redraw_timer():
     return (
         0.25
         if get_direct_run_state()["running"]
+        or _DIRECT_RUN_THREAD is not None
         or not _DIRECT_RUN_PREVIEW_QUEUE.empty()
         else None
     )
@@ -2923,6 +2924,22 @@ class RunHeliosDirectOperator(bpy.types.Operator):
             return False
         return True
 
+    def modal(self, context, event):
+        if event.type != 'TIMER':
+            return {'PASS_THROUGH'}
+        state = get_direct_run_state()
+        if state["running"]:
+            return {'PASS_THROUGH'}
+
+        context.window_manager.event_timer_remove(self._report_timer)
+        if state["status"] == "Completed":
+            self.report({'INFO'}, "Simulation finished.")
+        elif state["status"] == "Cancelled":
+            self.report({'INFO'}, "Simulation cancelled.")
+        elif state["status"] == "Failed":
+            self.report({'ERROR'}, "Simulation failed; see console.")
+        return {'FINISHED'}
+
     def execute(self, context):
         global _DIRECT_RUN_THREAD
 
@@ -3105,8 +3122,12 @@ class RunHeliosDirectOperator(bpy.types.Operator):
         if not bpy.app.timers.is_registered(direct_run_redraw_timer):
             bpy.app.timers.register(direct_run_redraw_timer, first_interval=0.1)
 
-        self.report({'INFO'}, "HELIOS++ simulation started.")
-        return {'FINISHED'}
+        self._report_timer = context.window_manager.event_timer_add(
+            0.25, window=context.window,
+        )
+        context.window_manager.modal_handler_add(self)
+        self.report({'INFO'}, "Simulation started.")
+        return {'RUNNING_MODAL'}
 
 
 class CancelHeliosDirectOperator(bpy.types.Operator):
@@ -3125,5 +3146,5 @@ class CancelHeliosDirectOperator(bpy.types.Operator):
         _DIRECT_RUN_CANCEL_EVENT.set()
         update_direct_run_state(status="Stopping", cancel_requested=True)
         clear_direct_run_preview(remove_handler=True)
-        self.report({'INFO'}, "Stopping HELIOS++ simulation.")
+        self.report({'INFO'}, "Stopping simulation...")
         return {'FINISHED'}

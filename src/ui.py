@@ -583,7 +583,7 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
                 script_path = state["script_path"]
                 open_folder = layout.operator(
                     OpenHeliosOutputFolderOperator.bl_idname,
-                    text=script_path[:120],
+                    text="Open containing folder",
                     icon='FILE_FOLDER',
                 )
                 open_folder.directory = os.path.dirname(script_path)
@@ -599,7 +599,7 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
                 )
                 open_folder = layout.operator(
                     OpenHeliosOutputFolderOperator.bl_idname,
-                    text=result_path[:120],
+                    text="Open containing folder",
                     icon='FILE_FOLDER',
                 )
                 open_folder.directory = output_folder
