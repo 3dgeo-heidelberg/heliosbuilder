@@ -1,8 +1,9 @@
-# HELIOS++ Builder
 
-**HELIOS++ for Blender**
+<h1 align="center"><img src="img/HeliosBuilder_logo.png" width=250></h1>
 
-In a compact Blender add-on, create your own scene and run the survey diretly in Blender with a live preview. Also, generate survey scripts compatible with the [HELIOS++](https://github.com/3dgeo-heidelberg/helios) API.
+
+In a compact Blender add-on, create your own scene and run the survey directly in Blender with a live preview. Also, generate survey scripts compatible with the [HELIOS++](https://github.com/3dgeo-heidelberg/helios) API.
+
 
 
 ## 🗂️ Compatibility & Requirements
@@ -70,7 +71,7 @@ In a compact Blender add-on, create your own scene and run the survey diretly in
 
 3. Launch Blender
 
-   Blender needs to be launched from the dedicated conda environment. Use the following shell script depending on your OS:
+   Launch Blender through the provided script each time you use HeliosBuilder to ensure access to HELIOS++ and its dependencies. Choose the launcher matching your operating system:
 
    <details>
    <summary><strong>Linux</strong></summary>
@@ -116,7 +117,7 @@ In a compact Blender add-on, create your own scene and run the survey diretly in
 
 4. Install the add-on
 
-   * Drag & drop the addon into Blender (`HeliosBuilder.zip`)
+   * Drag & drop the addon into Blender (`addon/HeliosBuilder.zip`)
    * The panel appears in the **3D Viewport Sidebar** under the name **HELIOS++**
    * Press `n` in the Blender 3D Viewport to toggle the sidebar
 
@@ -125,27 +126,33 @@ In a compact Blender add-on, create your own scene and run the survey diretly in
 
 The **HELIOS++** panel is available in the 3D Viewport sidebar. It is organized into a few main sections:
 
-- **Scene Import**: import an existing HELIOS++ scene or use Blender mesh objects.
-- **Platform Configuration**: add a stationary or moving scanning platform.
-- **Scanner Configuration**: select a scanner profile and adjust its settings.
-- **Advanced Material Properties**: optionally add HELIOS++ material information.
-- **Output Configuration**: choose the output format and live-preview option.
-- **Survey**: create a Python survey script or run the survey directly in Blender.
+- **Scene and Survey Import**: optionally import a HELIOS++ scene or an exported survey script.
+- **Platform Configuration**: add a stationary platform or create a moving platform’s trajectory from waypoints or a Blender curve.
+- **Scanner**: choose a scanner profile, adjust scan coverage, and show an approximate field-of-view preview.
+- **Advanced Scanner Settings**: optionally adjust scanner orientation, beam spacing, and laser properties.
+- **Advanced Material Properties**: optionally configure classification, reflectance, spectra, etc.
+- **Output Configuration**: choose the output format and live preview option.
+- **Survey**: run the simulation directly in Blender or create a standalone Python script.
 
 ## ⌨ Usage
 
-1. Create or import the scene you want to scan.
-2. Choose the output directory in the **HELIOS++** panel.
+1. Create or import the desired scene.
+2. Choose the output directory at the top of the **HELIOS++** panel.
 3. Configure and add a platform. Add a trajectory when using a moving platform.
-4. Select a scanner profile and adjust its settings if needed.
+4. Select the platform, then choose a scanner profile and adjust its settings if needed.
 5. Select the scene mesh objects that should be included in the survey.
-6. Choose one of the survey actions:
+6. Optionally enable **Live Preview** before running.
+7. Choose one of the survey actions:
    - **Create** saves a standalone HELIOS++ Python script and its scene files.
-   - **Run** starts the survey directly in Blender and writes the point cloud.
-7. When the action finishes, click the displayed path to open its folder.
+   - **Run** starts the survey directly in Blender and writes the point cloud in your output folder. Use **Stop** to cancel the ongoing simulation and delete the partial survey results.
+8. Click **Open containing folder** to access the exported survey or completed point cloud.
 
 ## 📜 License
 
 This project is licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE) for the complete license text.
 
 HELIOS++ is installed separately and retains its own dual license. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+#
+
+> [Homepage](https://www.geog.uni-heidelberg.de/en/3dgeo) &nbsp;&middot;&nbsp; E-Mail [albert@uni-heidelberg.de](albert@uni-heidelberg.de)
