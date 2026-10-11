@@ -23,8 +23,8 @@ In a compact Blender add-on, create your own scene and run the survey directly i
 1. Clone the repository
 
    ```bash
-   git clone https://github.com/wialb/HeliosBuilder.git
-   cd HeliosBuilder
+   git clone https://github.com/3dgeo-heidelberg/heliosbuilder.git
+   cd heliosbuilder
    ```
 
 2. Set up the conda environment
