@@ -392,6 +392,86 @@ def get_settings_for_mtl_material(material_name, settings_by_material_name):
     return settings
 
 
+def import_helios_material_settings(obj_path, imported_objects, mtl_cache, material_cache=None):
+    """Restore HELIOS MTL values on imported materials, without inspecting geometry."""
+    settings_by_name = {}
+    definitions_by_name = {}
+    if material_cache is None:
+        material_cache = {}
+    for mtl_path in get_obj_material_library_paths(obj_path):
+        mtl_path = os.path.abspath(mtl_path)
+        if mtl_path not in mtl_cache:
+            materials = {}
+            definitions = {}
+            settings = None
+            definition = None
+            try:
+                with open(mtl_path, encoding="utf-8", errors="ignore") as mtl_file:
+                    for line in mtl_file:
+                        fields = line.partition("#")[0].strip().split(maxsplit=1)
+                        if len(fields) != 2:
+                            continue
+                        key, value = fields
+                        if key == "newmtl":
+                            settings = materials.setdefault(value, {})
+                            definition = definitions.setdefault(value, [])
+                        elif settings is not None:
+                            definition.append((key, value))
+                            if key.startswith("map_") or key in {"bump", "disp", "decal", "refl", "norm"}:
+                                definition.append(("texture_directory", os.path.dirname(mtl_path)))
+                            if key in HELIOS_MTL_KEYS:
+                                settings[key] = value
+            except OSError as exc:
+                print(f"Could not read HELIOS material settings from {mtl_path}: {exc}")
+            mtl_cache[mtl_path] = (materials, definitions)
+        materials, definitions = mtl_cache[mtl_path]
+        settings_by_name.update(materials)
+        definitions_by_name.update(definitions)
+
+    fields = {
+        "helios_reflectance": ("helios_reflectance", "helios_use_reflectance", float),
+        "helios_classification": ("helios_classification", "helios_use_classification", int),
+        "helios_spectra": ("helios_spectra", "helios_use_spectra", str),
+        "helios_isGround": ("helios_is_ground", "helios_use_is_ground", lambda value: {"true": True, "false": False, "1": True, "0": False}[value.lower()]),
+    }
+    slots = [
+        slot
+        for obj in imported_objects
+        for slot in obj.material_slots
+        if slot.material is not None
+    ]
+    materials = set()
+    for slot in slots:
+        material = slot.material
+        name = material.name
+        if name not in definitions_by_name:
+            name = re.sub(r"\.\d{3,}$", "", name)
+        if name in definitions_by_name:
+            # Separate OBJ exports can repeat the same material in different MTL files.
+            key = (name, tuple(definitions_by_name[name]))
+            shared = material_cache.setdefault(key, material)
+            if shared != material:
+                slot.material = shared
+                if material.users == 0:
+                    bpy.data.materials.remove(material)
+                material = shared
+        materials.add(material)
+    for material in materials:
+        settings = settings_by_name.get(material.name)
+        if settings is None:
+            # Blender appends .001, .002, etc. when a material name already exists.
+            settings = settings_by_name.get(re.sub(r"\.\d{3,}$", "", material.name), {})
+        for key, value in settings.items():
+            attribute, toggle, convert = fields[key]
+            try:
+                setattr(material, attribute, convert(value))
+            except (ValueError, TypeError, KeyError) as exc:
+                print(f"Skipping {key} on material {material.name}: {exc}")
+                continue
+            setattr(material, toggle, True)
+            material.helios_material_enabled = True
+
+
 def patch_mtl_file_with_helios_material_settings(mtl_path, settings_by_material_name):
     """Write HELIOS-specific material settings into one exported MTL file."""
     if not os.path.exists(mtl_path) or not settings_by_material_name:

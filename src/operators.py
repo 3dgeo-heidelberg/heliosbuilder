@@ -1019,6 +1019,8 @@ class ImportSceneOperator(bpy.types.Operator, ImportHelper):
             imported_scene_objects = []
             scene_origin_offset = None
             warnings = []
+            mtl_cache = {}
+            material_cache = {}
 
             for index, part in enumerate(root.findall(".//part"), start=1):
                 part_spec = helios_utils.parse_scene_part(part)
@@ -1046,6 +1048,9 @@ class ImportSceneOperator(bpy.types.Operator, ImportHelper):
                         forward_axis=part_spec["forward_axis"],
                     )
                     imported_objects = list(context.selected_objects)
+                    helios_utils.import_helios_material_settings(
+                        source_path, imported_objects, mtl_cache, material_cache,
+                    )
                 elif loader_type in helios_utils.NON_OBJ_SCENE_PART_LOADERS:
                     preview_name = helios_utils.build_scene_part_preview_name(
                         loader_type,
@@ -1360,6 +1365,8 @@ class ImportFromScript(PlatformImportHelpers, bpy.types.Operator, ImportHelper):
     def import_scene_part_objects(self, context, scene_part_paths):
         imported_count = 0
         warnings = []
+        mtl_cache = {}
+        material_cache = {}
 
         for scene_part_path in scene_part_paths:
             object_name = os.path.splitext(os.path.basename(scene_part_path))[0].lower()
@@ -1376,6 +1383,9 @@ class ImportFromScript(PlatformImportHelpers, bpy.types.Operator, ImportHelper):
                     filepath=scene_part_path,
                     up_axis='Z',
                     forward_axis='Y',
+                )
+                helios_utils.import_helios_material_settings(
+                    scene_part_path, context.selected_objects, mtl_cache, material_cache,
                 )
                 imported_count += len(context.selected_objects)
             except Exception as exc:
