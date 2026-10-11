@@ -439,6 +439,7 @@ class HELIOS_Scanner_Advanced_SubPanel(bpy.types.Panel):
             "helios_root",
             "scannerStgs_name",
             "scannerStgs_advanced_enabled",
+            "scannerStgs_spacing_mode",
             "scannerStgs_pulse_freq",
             "scannerStgs_pulse_freq_choice",
             "scannerStgs_head_rotation",
@@ -469,35 +470,43 @@ class HELIOS_Scanner_Advanced_SubPanel(bpy.types.Panel):
 
         col.separator()
         col.label(text="Beam spacing:")
-
-        row = col.row(align=True)
-        row_split = row.split(factor=0.9, align=True)
-        left_side = row_split.row(align=True)
-        left_side.prop(scene, "scannerStgs_head_rotation", text="Head rotation")
-        row_split.label(text="°/s")
-        
-        row = col.row(align=True)
-        row_split = row.split(factor=0.9, align=True)
-        left_side = row_split.row(align=True)
-        left_side.prop(scene, "scannerStgs_scan_freq", text="Scan frequency")
-        row_split.label(text="Hz")
-
         constraints = get_scanner_constraints(scene.helios_root, scene.scannerStgs_name)
-        scan_frequency_range = format_scanner_constraint_range(
-            constraints.get("scan_frequency_min", float("nan")),
-            constraints.get("scan_frequency_max", float("nan")),
-            "Hz",
+        supports_resolution = (
+            scene.platform_mode == "TLS"
+            and get_scanner_optics_type(scene) == "rotating"
         )
-        if scan_frequency_range:
-            col.label(text=scan_frequency_range)
-        
-        col.separator()
-        row = col.row(align=True)
-        row_split = row.split(factor=0.9, align=True)
-        left_side = row_split.row(align=True)
-        left_side.prop(scene, "scannerStgs_horizontal_res", text="H-Res")
-        left_side.prop(scene, "scannerStgs_vertical_res", text="V-Res")
-        row_split.label(text="   °")
+        if supports_resolution:
+            col.prop(scene, "scannerStgs_spacing_mode", text="")
+
+        if supports_resolution and scene.scannerStgs_spacing_mode == 'RESOLUTION':
+            row = col.row(align=True)
+            row_split = row.split(factor=0.9, align=True)
+            left_side = row_split.row(align=True)
+            left_side.prop(scene, "scannerStgs_horizontal_res", text="Horizontal resolution")
+            row_split.label(text="   °")
+            row = col.row(align=True)
+            row_split = row.split(factor=0.9, align=True)
+            left_side = row_split.row(align=True)
+            left_side.prop(scene, "scannerStgs_vertical_res", text="Vertical resolution")
+            row_split.label(text="   °")
+        else:
+            row = col.row(align=True)
+            row_split = row.split(factor=0.9, align=True)
+            left_side = row_split.row(align=True)
+            left_side.prop(scene, "scannerStgs_head_rotation", text="Head rotation")
+            row_split.label(text="°/s")
+            row = col.row(align=True)
+            row_split = row.split(factor=0.9, align=True)
+            left_side = row_split.row(align=True)
+            left_side.prop(scene, "scannerStgs_scan_freq", text="Scan frequency*")
+            row_split.label(text="Hz")
+            scan_frequency_range = format_scanner_constraint_range(
+                constraints.get("scan_frequency_min", float("nan")),
+                constraints.get("scan_frequency_max", float("nan")),
+                "Hz",
+            )
+            if scan_frequency_range:
+                col.label(text=scan_frequency_range)
 
         col.separator()
         col.label(text="Laser properties:")

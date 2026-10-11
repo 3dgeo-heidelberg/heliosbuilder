@@ -965,7 +965,7 @@ def get_scanner_pulse_frequency_items(self, context):
 def format_scanner_constraint_range(minimum, maximum, unit):
     if not (math.isfinite(minimum) and math.isfinite(maximum)):
         return ""
-    return f"Supported: {minimum:g}–{maximum:g} {unit}"
+    return f"      *Supported: {minimum:g}-{maximum:g} {unit}"
 
 
 def validate_scene_xml(xml_path):

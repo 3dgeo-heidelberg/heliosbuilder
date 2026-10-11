@@ -24,6 +24,7 @@ from . import in_memory as helios_memory
 
 
 ADVANCED_SCANNER_SETTING_KEYS = (
+    "scannerStgs_spacing_mode",
     "scannerStgs_head_rotation",
     "scannerStgs_pulse_freq",
     "scannerStgs_scan_angle",
@@ -371,6 +372,31 @@ def scanner_advanced_settings_enabled(platform_object):
     return bool(platform_object.get("scannerStgs_advanced_enabled", True))
 
 
+def scanner_spacing_resolutions(platform_object, scene):
+    """Return only the resolutions selected for supported TLS scanners."""
+    scanner_key = platform_object.get("scannerStgs_name", scene.scannerStgs_name)
+    if (
+        platform_object.get("platform_mode", "TLS") != "TLS"
+        or helios_utils.get_scanner_optics_type(scene, scanner_key) != "rotating"
+    ):
+        return 0.0, 0.0
+    horizontal = float(platform_object.get(
+        "scannerStgs_horizontal_res", scene.scannerStgs_horizontal_res,
+    ))
+    vertical = float(platform_object.get(
+        "scannerStgs_vertical_res", scene.scannerStgs_vertical_res,
+    ))
+    legacy_mode = "RESOLUTION" if horizontal > 0.0 and vertical > 0.0 else "FREQUENCY"
+    if platform_object.get("scannerStgs_spacing_mode", legacy_mode) != "RESOLUTION":
+        return 0.0, 0.0
+    if not (
+        math.isfinite(horizontal) and math.isfinite(vertical)
+        and horizontal > 0.0 and vertical > 0.0
+    ):
+        raise ValueError("H-Res and V-Res must both be greater than zero.")
+    return horizontal, vertical
+
+
 def write_scanner_head_rotation(script_file, head_rotation, comment="deg/s"):
     comment_suffix = f"    # {comment}" if comment else ""
     script_file.write(
@@ -438,7 +464,7 @@ def scanner_settings_match(reference_platform, platform_object):
         return True
 
     return all(
-        reference_platform[key] == platform_object[key]
+        reference_platform.get(key) == platform_object.get(key)
         for key in ADVANCED_SCANNER_SETTING_KEYS
     )
 
@@ -845,6 +871,12 @@ def apply_script_scanner_settings_to_scene(scene, script_data):
         "max_vertical_angle": ("scannerStgs_max_vertical_angle", float),
     }
     scanner_settings = script_data.get("scanner_settings", {})
+    scene.scannerStgs_spacing_mode = (
+        'RESOLUTION'
+        if scanner_settings.get("horizontal_resolution", 0.0) > 0.0
+        and scanner_settings.get("vertical_resolution", 0.0) > 0.0
+        else 'FREQUENCY'
+    )
     for script_key, (scene_key, caster) in setting_map.items():
         if script_key in scanner_settings:
             setattr(scene, scene_key, caster(scanner_settings[script_key]))
@@ -2040,7 +2072,7 @@ class SetRotationAnglesFromSelectionOperator(bpy.types.Operator):
         if vertical_limited:
             message += (
                 f"; vertical range limited to "
-                f"{final_v_min:.2f}°–{final_v_max:.2f}°"
+                f"{final_v_min:.2f}°-{final_v_max:.2f}°"
             )
         self.report(level, message)
         return {'FINISHED'}
@@ -2084,6 +2116,7 @@ class ScannerSettingsToPlatformOperator(bpy.types.Operator):
             except Exception as e:
                 pass
             obj["scannerStgs_advanced_enabled"] = scene.scannerStgs_advanced_enabled
+            obj["scannerStgs_spacing_mode"] = scene.scannerStgs_spacing_mode
             obj["scannerStgs_head_rotation"] = scene.scannerStgs_head_rotation
             obj["scannerStgs_rotation_start_angle"] = scene.scannerStgs_rotation_start_angle
             obj["scannerStgs_rotation_stop_angle"] = scene.scannerStgs_rotation_stop_angle
@@ -2460,19 +2493,21 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                         head_rotation = None
                         head_rotation_comment = "deg/s"
                         horizontal_resolution = 0.0
+                        vertical_resolution = 0.0
+                        if advanced_settings_enabled:
+                            horizontal_resolution, vertical_resolution = (
+                                scanner_spacing_resolutions(platform_object, scene)
+                            )
                         script_file.write("scanner_settings = helios.ScannerSettings(\n")
                         if advanced_settings_enabled:
                             script_file.write("    pulse_frequency={},\n".format(platform_object["scannerStgs_pulse_freq"]))
                             script_file.write("    scan_angle={:.3f} * helios.units.deg,\n".format(platform_object["scannerStgs_scan_angle"]))
 
-                            if platform_object["scannerStgs_vertical_res"] != 0:
-                                script_file.write("    vertical_resolution={:.5f} * helios.units.deg,\n".format(platform_object["scannerStgs_vertical_res"]))
+                            if vertical_resolution != 0:
+                                script_file.write("    vertical_resolution={:.5f} * helios.units.deg,\n".format(vertical_resolution))
                             else:
                                 script_file.write("    scan_frequency={},\n".format(platform_object["scannerStgs_scan_freq"]))
 
-                            horizontal_resolution = float(
-                                platform_object.get("scannerStgs_horizontal_res", 0.0) or 0.0
-                            )
                             if horizontal_resolution != 0:
                                 script_file.write("    horizontal_resolution={:.5f} * helios.units.deg,\n".format(horizontal_resolution))
                             else:
@@ -2788,6 +2823,10 @@ def snapshot_survey_leg(platform_object, scene):
         _platform_setting(platform_object, scene, "scanner_info_optics_type", "")
     ).lower()
     advanced_enabled = scanner_advanced_settings_enabled(platform_object)
+    horizontal_resolution, vertical_resolution = (
+        scanner_spacing_resolutions(platform_object, scene)
+        if advanced_enabled else (0.0, 0.0)
+    )
     fixed_cone = helios_utils.optics_uses_fixed_cone(optics_type)
     fixed_vertical_channels = helios_utils.scanner_has_fixed_vertical_channels(
         scene.helios_root,
@@ -2851,12 +2890,8 @@ def snapshot_survey_leg(platform_object, scene):
         scan_frequency=float(
             _platform_setting(platform_object, scene, "scannerStgs_scan_freq")
         ),
-        vertical_resolution=float(
-            _platform_setting(platform_object, scene, "scannerStgs_vertical_res")
-        ),
-        horizontal_resolution=float(
-            _platform_setting(platform_object, scene, "scannerStgs_horizontal_res")
-        ),
+        vertical_resolution=vertical_resolution,
+        horizontal_resolution=horizontal_resolution,
         beam_divergence_angle=float(
             _platform_setting(
                 platform_object,
