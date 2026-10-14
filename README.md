@@ -71,7 +71,7 @@ In a compact Blender add-on, create your own scene and run the survey directly i
 
 3. Launch Blender
 
-   Launch Blender through the provided script each time you use HeliosBuilder to ensure access to HELIOS++ and its dependencies. Choose the launcher matching your operating system:
+   Launch Blender through the provided script each time you use heliosbuilder to ensure access to HELIOS++ and its dependencies. Choose the launcher matching your operating system:
 
    <details>
    <summary><strong>Linux</strong></summary>
@@ -117,7 +117,7 @@ In a compact Blender add-on, create your own scene and run the survey directly i
 
 4. Install the add-on
 
-   * Drag & drop the addon into Blender (`addon/HeliosBuilder.zip`)
+   * Drag & drop the addon into Blender (`addon/heliosbuilder.zip`)
    * The panel appears in the **3D Viewport Sidebar** under the name **HELIOS++**
    * Press `n` in the Blender 3D Viewport to toggle the sidebar
 
