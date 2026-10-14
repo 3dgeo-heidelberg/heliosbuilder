@@ -16,6 +16,22 @@ def platform_sync_suppressed():
     return _syncing_platform_to_scene
 
 
+def get_mount_rotation(self):
+    return tuple(self.rotation_euler)
+
+
+def set_mount_rotation(self, value):
+    self.rotation_mode = 'XYZ'
+    self.rotation_euler = value
+
+
+def update_mount_rotation(self, context):
+    context.view_layer.update()
+    if context.scene.scannerFov_preview_enabled:
+        refresh_scanner_fov_previews(context)
+    tag_view3d_ui_redraw(context)
+
+
 
 def update_helios_root(self, context):
     set_persisted_helios_root(context, self.helios_root)
@@ -532,7 +548,6 @@ def addon_classes():
         ImportPlatformOperator,
         ScannerSettingsToPlatformOperator,
         SetRotationAnglesFromSelectionOperator,
-        OrientScannerMountOperator,
         ResetScannerMountOperator,
         UpdateScannerFOVPreviewOperator,
         ClearScannerFOVPreviewOperator,
@@ -586,6 +601,12 @@ def register():
                 raise
             unregister_existing_class(cls)
             register_class(cls)
+
+    bpy.types.Object.helios_mount_rotation = bpy.props.FloatVectorProperty(
+        name="Mount rotation", size=3, subtype='EULER',
+        get=get_mount_rotation, set=set_mount_rotation,
+        update=update_mount_rotation,
+    )
 
     scene.helios_root = StringProperty(
         name="Output directory",
@@ -818,7 +839,7 @@ def unregister():
     )
     for owner, property_names in (
         (scene, scene_properties),
-        (bpy.types.Object, material_properties),
+        (bpy.types.Object, (*material_properties, "helios_mount_rotation")),
         (bpy.types.Material, material_properties),
     ):
         for property_name in property_names:

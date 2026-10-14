@@ -57,6 +57,16 @@ def active_fov_preview_for_panel_draw(context):
         return None
 
 
+def draw_scanner_mount_orientation(layout, context):
+    layout.label(text="Mount orientation:")
+    mount = find_scanner_mount(active_platform_for_panel_draw(context))
+    if mount is not None:
+        row = layout.row(align=True)
+        for index, axis in enumerate("XYZ"):
+            row.prop(mount, "helios_mount_rotation", index=index, text=axis)
+    layout.operator(ResetScannerMountOperator.bl_idname, text="Reset orientation")
+
+
 class HELIOSPanel(bpy.types.Panel):
     """
     HELIOS++ Add-On UI Panel.
@@ -172,6 +182,9 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
             left_side.prop(scene, "scannerStgs_max_duration", text="Time")
             row_split.label(text="   s")
 
+        if has_fixed_cone:
+            col.separator()
+            draw_scanner_mount_orientation(col, context)
 
         # Just a button to execute the tripod positioning without file import
         row = layout.row(align=True)
@@ -463,10 +476,8 @@ class HELIOS_Scanner_Advanced_SubPanel(bpy.types.Panel):
         col = layout.column(align=True)
         col.enabled = scene.scannerStgs_advanced_enabled
 
-        col.label(text="Mount orientation:")
-        row = col.row(align=True)
-        row.operator(OrientScannerMountOperator.bl_idname, text="Orient")
-        row.operator(ResetScannerMountOperator.bl_idname, text="Reset")
+        if get_fixed_cone_half_angle(scene) is None:
+            draw_scanner_mount_orientation(col, context)
 
         col.separator()
         col.label(text="Beam spacing:")

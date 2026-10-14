@@ -1695,16 +1695,25 @@ def refresh_scanner_fov_previews(context):
     global _SCANNER_FOV_MOUNT_SIGNATURE
 
     scene = context.scene
-    clear_scanner_fov_previews()
 
     if not getattr(scene, "scannerFov_preview_enabled", False):
+        clear_scanner_fov_previews()
         return 0
 
+    previews = {
+        obj.get(SCANNER_FOV_PREVIEW_PLATFORM_PROP): obj
+        for obj in bpy.data.objects
+        if is_scanner_fov_preview_object(obj)
+    }
     material = get_scanner_fov_preview_material()
     platform_objects = []
     for obj in context.view_layer.objects:
         try:
-            if obj.visible_get() and "platform_" in obj.name.lower():
+            if (
+                obj.visible_get()
+                and "platform_" in obj.name.lower()
+                and not is_scanner_fov_preview_object(obj)
+            ):
                 platform_objects.append(obj)
         except AttributeError:
             pass
@@ -1725,19 +1734,31 @@ def refresh_scanner_fov_previews(context):
             scanner_key,
             platform_obj,
         )
-        mesh = bpy.data.meshes.new(f"scanner_fov_{platform_obj.name}_preview_mesh")
+        preview = previews.pop(platform_obj.name, None)
+        if preview is None:
+            mesh = bpy.data.meshes.new(f"scanner_fov_{platform_obj.name}_preview_mesh")
+            preview = bpy.data.objects.new(f"Scanner_FOV_{platform_obj.name}", mesh)
+            preview.data.materials.append(material)
+            preview[SCANNER_FOV_PREVIEW_PROP] = True
+            preview[SCANNER_FOV_PREVIEW_PLATFORM_PROP] = platform_obj.name
+            context.scene.collection.objects.link(preview)
+        else:
+            mesh = preview.data
+            mesh.clear_geometry()
         mesh.from_pydata(vertices, edges, faces)
         mesh.update()
 
-        preview = bpy.data.objects.new(f"Scanner_FOV_{platform_obj.name}", mesh)
-        preview.data.materials.append(material)
         preview.show_wire = True
         preview.show_in_front = True
         preview.hide_render = True
-        preview[SCANNER_FOV_PREVIEW_PROP] = True
-        preview[SCANNER_FOV_PREVIEW_PLATFORM_PROP] = platform_obj.name
-        context.scene.collection.objects.link(preview)
+        preview.hide_select = True
         preview.select_set(False)
+
+    for preview in previews.values():
+        mesh = preview.data
+        bpy.data.objects.remove(preview, do_unlink=True)
+        if mesh.users == 0:
+            bpy.data.meshes.remove(mesh)
 
     _SCANNER_FOV_MOUNT_SIGNATURE = scanner_fov_mount_signature(context)
     return len(platform_objects)
@@ -2628,14 +2649,14 @@ def get_object_animation_frame_range(obj):
     return None
 
 
-def sample_platform_animation_trajectory(scene, platform_obj):
+def sample_platform_animation_trajectory(scene, platform_obj, frame_range=None):
     """Sample a platform object's evaluated animation once per Blender frame."""
     fps_base = scene.render.fps_base or 1.0
     fps = scene.render.fps / fps_base
     if fps <= 0:
         fps = 24.0
 
-    frame_range = get_object_animation_frame_range(platform_obj)
+    frame_range = frame_range or get_object_animation_frame_range(platform_obj)
     if frame_range is None:
         frame_range = (float(scene.frame_start), float(scene.frame_end))
 
@@ -2687,12 +2708,14 @@ def export_platform_animation_trajectory(
     scene,
     platform_obj,
     trajectory_file,
+    frame_range=None,
 ):
     """Write a frame-by-frame platform animation trajectory in HELIOS .trj format."""
     os.makedirs(os.path.dirname(trajectory_file), exist_ok=True)
     trajectory_data = sample_platform_animation_trajectory(
         scene,
         platform_obj,
+        frame_range=frame_range,
     )
     write_trajectory(trajectory_file, trajectory_data)
     return len(trajectory_data)

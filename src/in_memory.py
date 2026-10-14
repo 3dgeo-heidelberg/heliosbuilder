@@ -82,6 +82,7 @@ class SurveySnapshot:
     max_preview_points: int
     scanner_mount: ScannerMountSnapshot | None = None
     trajectory: np.ndarray | None = None
+    scene_xml: str | None = None
 
 
 @dataclass
@@ -375,7 +376,11 @@ def run_survey(
     if snapshot.output_format not in {"LAS", "LAZ", "XYZ"}:
         raise ValueError("In-memory runs require LAS, LAZ, or XYZ point-cloud output.")
 
-    scene = _build_scene(snapshot.meshes)
+    scene = (
+        helios.DynamicScene.from_xml(snapshot.scene_xml)
+        if snapshot.scene_xml is not None
+        else _build_scene(snapshot.meshes)
+    )
     survey = _build_survey(
         snapshot.scanner_name,
         snapshot.platform_name,

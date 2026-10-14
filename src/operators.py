@@ -15,6 +15,7 @@ import time
 import traceback
 from mathutils import Vector
 from datetime import datetime
+from tempfile import TemporaryDirectory
 from bpy.props import StringProperty
 from bpy_extras.io_utils import ImportHelper
 from gpu_extras.batch import batch_for_shader
@@ -2167,82 +2168,6 @@ class ScannerSettingsToPlatformOperator(bpy.types.Operator):
         return {'FINISHED'}
 
 
-class OrientScannerMountOperator(bpy.types.Operator):
-    """Select the scanner mount for direct viewport orientation."""
-
-    bl_idname = "wm.orient_scanner_mount"
-    bl_label = "Orient Mount"
-    bl_options = {'REGISTER', 'UNDO'}
-    mount_name: StringProperty(options={'HIDDEN'})
-
-    def finish_orientation(self, context):
-        try:
-            bpy.ops.wm.tool_set_by_id(
-                name="builtin.select_box",
-                space_type='VIEW_3D',
-            )
-        except RuntimeError:
-            pass
-
-        screen = getattr(context, "screen", None)
-        if screen is not None:
-            for area in screen.areas:
-                if area.type != 'VIEW_3D':
-                    continue
-                area.spaces.active.show_gizmo_object_rotate = False
-                area.tag_redraw()
-
-    def modal(self, context, event):
-        mount_obj = bpy.data.objects.get(self.mount_name)
-        active_obj = getattr(context.view_layer.objects, "active", None)
-        if event.type in {'RET', 'NUMPAD_ENTER', 'ESC'} or active_obj != mount_obj:
-            self.finish_orientation(context)
-            return {'FINISHED'}
-        return {'PASS_THROUGH'}
-
-    def execute(self, context):
-        active_obj = getattr(context.view_layer.objects, "active", None)
-        platform_obj = helios_utils.platform_object_from_object(
-            active_obj
-        )
-        if platform_obj is None:
-            for selected_obj in context.selected_objects:
-                platform_obj = helios_utils.platform_object_from_object(selected_obj)
-                if platform_obj is not None:
-                    break
-        if platform_obj is None:
-            self.report({'ERROR'}, "Select a platform first.")
-            return {'CANCELLED'}
-
-        mount_obj = helios_utils.ensure_scanner_mount(context, platform_obj)
-        space = getattr(context, "space_data", None)
-        bpy.ops.object.select_all(action='DESELECT')
-        mount_obj.select_set(True)
-        context.view_layer.objects.active = mount_obj
-
-        if space is not None and space.type == 'VIEW_3D':
-            space.show_gizmo = True
-            space.show_gizmo_tool = True
-        try:
-            bpy.ops.wm.tool_set_by_id(
-                name="builtin.rotate",
-                space_type='VIEW_3D',
-            )
-        except RuntimeError:
-            pass
-
-        if not context.scene.scannerFov_preview_enabled:
-            context.scene.scannerFov_preview_enabled = True
-        else:
-            helios_utils.refresh_scanner_fov_previews(context)
-        if context.area is not None:
-            context.area.tag_redraw()
-        self.mount_name = mount_obj.name
-        context.window_manager.modal_handler_add(self)
-        self.report({'INFO'}, "Scanner mount ready for rotation.")
-        return {'RUNNING_MODAL'}
-
-
 class ResetScannerMountOperator(bpy.types.Operator):
     """Reset the scanner mount to the selected scan-type preset."""
 
@@ -2319,6 +2244,139 @@ def selected_scene_meshes(context):
     ]
 
 
+def sample_scene_motions(context, objects):
+    """Sample rigid world-space motion over the scene's Start/End frames."""
+    scene = context.scene
+    fps = scene.render.fps / (scene.render.fps_base or 1.0)
+    original_frame, original_subframe = scene.frame_current, scene.frame_subframe
+    previous = {}
+    initial_geometry = {}
+    motions = {obj.name: [] for obj in objects}
+    moving = set()
+    try:
+        for frame in range(scene.frame_start, scene.frame_end + 1):
+            scene.frame_set(frame)
+            depsgraph = context.evaluated_depsgraph_get()
+            for obj in objects:
+                evaluated = obj.evaluated_get(depsgraph)
+                matrix = evaluated.matrix_world.copy()
+                location, rotation, scale = matrix.decompose()
+                check_geometry = obj.name not in previous or obj.modifiers or obj.data.shape_keys
+                if check_geometry:
+                    mesh = snapshot_blender_mesh(obj, depsgraph)
+                    # Remove the object transform to detect changing geometry.
+                    inverse = np.asarray(matrix.inverted_safe())
+                    vertices = mesh.vertices @ inverse[:3, :3].T + inverse[:3, 3]
+                if obj.name not in previous:
+                    initial_geometry[obj.name] = (vertices, mesh.triangles)
+                else:
+                    old_location, old_rotation, old_scale, old_matrix = previous[obj.name]
+                    base_vertices, base_triangles = initial_geometry[obj.name]
+                    if (
+                        not np.allclose(scale, old_scale, rtol=0, atol=1e-6)
+                        or (check_geometry and (
+                            vertices.shape != base_vertices.shape
+                            or not np.array_equal(mesh.triangles, base_triangles)
+                            or not np.allclose(vertices, base_vertices, rtol=0, atol=1e-6)
+                        ))
+                    ):
+                        raise ValueError(f"{obj.name}: animated scale or mesh deformation is not supported.")
+                    delta = rotation @ old_rotation.inverted()
+                    if delta.w < 0:
+                        delta.negate()
+                    axis = Vector((delta.x, delta.y, delta.z))
+                    angle = 2.0 * math.atan2(axis.length, delta.w)
+                    axis = axis.normalized() if axis.length > 1e-12 else Vector((0, 0, 1))
+                    if np.allclose(old_matrix.to_3x3(), matrix.to_3x3(), rtol=0, atol=1e-8):
+                        angle = 0.0
+                    translation = location - old_location
+                    # Check that the world transform really differs by a rigid motion.
+                    expected = delta.to_matrix() @ old_matrix.to_3x3()
+                    if not np.allclose(expected, matrix.to_3x3(), rtol=0, atol=1e-6):
+                        raise ValueError(f"{obj.name}: changing shear is not supported.")
+                    if not np.allclose(old_matrix, matrix, rtol=0, atol=1e-8):
+                        moving.add(obj.name)
+                    motions[obj.name].append((tuple(axis), math.degrees(angle), tuple(old_location), tuple(translation)))
+                previous[obj.name] = (location, rotation, scale, matrix)
+    finally:
+        scene.frame_set(original_frame, subframe=original_subframe)
+    return {name: motions[name] for name in moving}
+
+
+def export_scene_objects(context, objects, directory, motions=None):
+    """Export initial geometry and, when animated, its HELIOS motion XML."""
+    scene = context.scene
+    original_frame, original_subframe = scene.frame_current, scene.frame_subframe
+    selected = list(context.selected_objects)
+    active = context.view_layer.objects.active
+    root = ET.Element("document")
+    fps = scene.render.fps / (scene.render.fps_base or 1.0)
+    xml_scene = ET.SubElement(root, "scene", id="helios_builder_scene", dynTimeStep=str(1.0 / fps))
+    try:
+        if motions:
+            scene.frame_set(scene.frame_start)
+        for index, obj in enumerate(objects):
+            bpy.ops.object.select_all(action='DESELECT')
+            obj.select_set(True)
+            context.view_layer.objects.active = obj
+            path = os.path.join(directory, f"{bpy.path.clean_name(obj.name)}.obj")
+            temporary_material = helios_utils.ensure_export_material_for_helios_object_settings(obj)
+            try:
+                bpy.ops.wm.obj_export(
+                    filepath=path, export_selected_objects=True, apply_modifiers=True,
+                    export_materials=True, export_triangulated_mesh=True,
+                    up_axis='Z', forward_axis='Y',
+                )
+                helios_utils.patch_obj_materials_with_helios_settings(path, obj)
+            finally:
+                helios_utils.restore_temporary_export_material(obj, temporary_material)
+            part = ET.SubElement(xml_scene, "part", id=str(index + 1))
+            loader = ET.SubElement(part, "filter", type="objloader")
+            ET.SubElement(loader, "param", type="string", key="filepath", value=path)
+            sequence_steps = (motions or {}).get(obj.name, [])
+            if sequence_steps:
+                # HELIOS applies its first update at t=0: retain the initial pose.
+                sequence_steps = [((0, 0, 1), 0.0, (0, 0, 0), (0, 0, 0))] + sequence_steps
+            for step, (axis, angle, center, translation) in enumerate(sequence_steps):
+                motion_id = f"object_{index}_frame_{step}"
+                attributes = {"id": motion_id, "loop": "1"}
+                if step + 1 < len(sequence_steps):
+                    attributes["next"] = f"object_{index}_frame_{step + 1}"
+                sequence = ET.SubElement(part, "dmotion", attributes)
+                vector_text = lambda values: ";".join(f"{value:.12g}" for value in values)
+                if abs(angle) > 1e-8:
+                    ET.SubElement(sequence, "motion", type="rotation", axis=vector_text(axis),
+                                  angle=f"{angle:.12g}", center=vector_text(center), autoCRS="1")
+                ET.SubElement(sequence, "motion", type="translation", vec=vector_text(translation))
+        if motions:
+            path = os.path.join(directory, "scene.xml")
+            tree = ET.ElementTree(root)
+            ET.indent(tree, space="    ")
+            tree.write(path, encoding="utf-8", xml_declaration=True)
+            return path
+    finally:
+        scene.frame_set(original_frame, subframe=original_subframe)
+        bpy.ops.object.select_all(action='DESELECT')
+        for obj in selected:
+            obj.select_set(True)
+        context.view_layer.objects.active = active
+
+
+def configure_dynamic_leg(leg, scene):
+    """Give scene and platform motion the same simulation duration."""
+    fps = scene.render.fps / (scene.render.fps_base or 1.0)
+    duration = (scene.frame_end - scene.frame_start) / fps
+    if duration <= 0:
+        raise ValueError("Dynamic surveys require End frame greater than Start frame.")
+    leg.max_duration = duration
+    if (
+        leg.platform_mode == "TLS"
+        and leg.optics_type != "risley"
+        and leg.horizontal_resolution == 0.0
+    ):
+        leg.head_rotation = (leg.rotation_stop_angle - leg.rotation_start_angle) / duration
+
+
 class CreateHeliosScriptOperator(bpy.types.Operator):
     """
     Create a HELIOS++ Python script based on current settings.
@@ -2365,6 +2423,14 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
             return {'CANCELLED'}
 
         # Change scanner and platform names to their respective module format
+        try:
+            motions = sample_scene_motions(context, selected_objs)
+            if motions and len(platform_objects) != 1:
+                raise ValueError("Dynamic surveys currently require one visible platform.")
+        except Exception as exc:
+            self.report({'ERROR'}, str(exc))
+            return {'CANCELLED'}
+
         scanners_to_import = []
         platforms_to_import = []
 
@@ -2394,6 +2460,8 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 snapshot_survey_leg(platform_object, scene)
                 for platform_object in platform_objects
             ]
+            if motions:
+                configure_dynamic_leg(validation_legs[0], scene)
             helios_memory.validate_survey_configuration(
                 types_of_scanners_to_import[0],
                 types_of_platforms_to_import[0],
@@ -2413,6 +2481,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
         platform_path = os.path.join(survey_dir, "platform.xml")
         try:
             helios_memory.write_platform_xml(platform_path, scanner_mount)
+            scene_xml = export_scene_objects(context, selected_objs, export_dir, motions)
         except Exception as exc:
             self.report({'ERROR'}, f"Could not export scanner mount: {exc}")
             return {'CANCELLED'}
@@ -2432,6 +2501,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                     scene,
                     platform_object,
                     trajectory_path,
+                    frame_range=(scene.frame_start, scene.frame_end) if motions else None,
                 )
                 trajectory_paths_by_platform[platform_object.name] = trajectory_path
                 trajectory_sample_counts[platform_object.name] = sample_count
@@ -2441,7 +2511,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
             return {'CANCELLED'}
         
         try:
-            with open(scene.script_path, 'w') as script_file:
+            with open(scene.script_path, 'w', encoding='utf-8') as script_file:
                 script_file.write("#################################################\n")
                 script_file.write("####  Auto-generated HELIOS++ survey script  ####\n")
                 script_file.write("####  from the HELIOS++ for Blender add-on   ####\n")
@@ -2463,13 +2533,16 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 script_file.write(")\n\n")
                 
                 script_file.write("# Import scene\n")
-                script_file.write("scene = helios.StaticScene(scene_parts=[\n")
-                for selected_obj in selected_objs:
-                    obj_name = bpy.path.clean_name(selected_obj.name)
-                    file_path = os.path.join(export_dir, f"{obj_name}.obj")
-                    script_file.write("    helios.ScenePart.from_obj(r'{}'),\n".format(file_path))
-                script_file.write("    ]\n")
-                script_file.write(")\n\n")
+                if motions:
+                    script_file.write("scene = helios.DynamicScene.from_xml({!r})\n\n".format(scene_xml))
+                else:
+                    script_file.write("scene = helios.StaticScene(scene_parts=[\n")
+                    for selected_obj in selected_objs:
+                        obj_name = bpy.path.clean_name(selected_obj.name)
+                        file_path = os.path.join(export_dir, f"{obj_name}.obj")
+                        script_file.write("    helios.ScenePart.from_obj({!r}),\n".format(file_path))
+                    script_file.write("    ]\n")
+                    script_file.write(")\n\n")
 
                 create_survey_after_platform_setup = any(
                     platform_object.get("platform_mode") != "TLS"
@@ -2539,6 +2612,8 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                                 "scannerStgs_head_rotation",
                                 scene.scannerStgs_head_rotation,
                             )
+                        if motions and platform_mode == "TLS" and horizontal_resolution == 0.0:
+                            head_rotation = validation_legs[enum].head_rotation
                         if head_rotation is not None:
                             write_scanner_head_rotation(
                                 script_file,
@@ -2580,10 +2655,12 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                         script_file.write("    y={},\n".format(platform_object.location.y))
                         script_file.write("    z={}".format(platform_object.location.z))
                         max_duration = scanner_max_duration(platform_object, scene)
+                        if motions:
+                            max_duration = validation_legs[enum].max_duration
                         if "scannerStgs_max_duration" not in platform_object:
                             platform_object["scannerStgs_max_duration"] = max_duration
                         if max_duration > 0.0:
-                            script_file.write(",\n    max_duration={:.2f} * helios.units.s".format(max_duration))
+                            script_file.write(",\n    max_duration={:.12g} * helios.units.s".format(max_duration))
                         script_file.write("\n)\n\n")
                     else:
                         with_traj = True
@@ -2625,7 +2702,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 script_file.write("    verbosity=LogVerbosity.{},\n".format(scene.verbosity_dropdown))
                 script_file.write("    format=OutputFormat.{},\n".format(scene.format_dropdown))
                 script_file.write("    output_dir={!r},\n".format(output_dir))
-                script_file.write("    live={}\n".format(scene.helios_live_checkbox))
+                script_file.write("    live={}\n".format(scene.helios_live_checkbox and not motions))
                 script_file.write(")\n\n")
                 write_commented_helios_metadata(
                     script_file,
@@ -2640,33 +2717,6 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 print(f"Exported HELIOS trajectory samples ({sample_summary})")
 
             self.report({'INFO'}, f"HELIOS++ script created at: {scene.script_path}")
-
-            # Export the objects one by one
-            for obj in selected_objs:
-                bpy.ops.object.select_all(action='DESELECT')
-                obj.select_set(True)
-                bpy.context.view_layer.objects.active = obj
-
-                obj_name = bpy.path.clean_name(obj.name)
-                file_path = os.path.join(export_dir, f"{obj_name}.obj")
-
-                temporary_material = helios_utils.ensure_export_material_for_helios_object_settings(obj)
-                try:
-                    bpy.ops.wm.obj_export(
-                        filepath=file_path,
-                        export_selected_objects=True,
-                        apply_modifiers=True,
-                        export_materials=True,
-                        export_triangulated_mesh=True,
-                        up_axis='Z',
-                        forward_axis='Y'
-                    )
-                    helios_utils.patch_obj_materials_with_helios_settings(file_path, obj)
-                finally:
-                    helios_utils.restore_temporary_export_material(obj, temporary_material)
-            
-            for obj in selected_objs:
-                obj.select_set(True)
 
             update_direct_run_state(
                 running=False,
@@ -2912,7 +2962,7 @@ def snapshot_survey_leg(platform_object, scene):
     )
 
 
-def run_helios_memory_worker(snapshot, preview_callback=None, cancel_event=None):
+def run_helios_memory_worker(snapshot, preview_callback=None, cancel_event=None, scene_files=None):
     try:
         result = helios_memory.run_survey(
             snapshot,
@@ -2941,7 +2991,9 @@ def run_helios_memory_worker(snapshot, preview_callback=None, cancel_event=None)
             finished_at=time.monotonic(),
         )
         return
-
+    finally:
+        if scene_files is not None:
+            scene_files.cleanup()
     if len(result.point_clouds) == 1:
         result_path = str(result.point_clouds[0])
     else:
@@ -3032,6 +3084,13 @@ class RunHeliosDirectOperator(bpy.types.Operator):
             return {'CANCELLED'}
 
         platform_mode = next(iter(platform_modes))
+        try:
+            motions = sample_scene_motions(context, scene_objects)
+            if motions and len(platform_objects) != 1:
+                raise ValueError("Dynamic surveys currently require one visible platform.")
+        except Exception as exc:
+            self.report({'ERROR'}, str(exc))
+            return {'CANCELLED'}
         trajectory = None
         animation_frame_range = None
         if platform_mode in {"MLS", "ALS"}:
@@ -3055,7 +3114,10 @@ class RunHeliosDirectOperator(bpy.types.Operator):
                 trajectory = helios_utils.sample_platform_animation_trajectory(
                     context.scene,
                     platform_object,
+                    frame_range=(context.scene.frame_start, context.scene.frame_end) if motions else None,
                 )
+                if motions:
+                    animation_frame_range = (context.scene.frame_start, context.scene.frame_end)
             except Exception as exc:
                 self.report({'ERROR'}, f"Could not sample platform trajectory: {exc}")
                 return {'CANCELLED'}
@@ -3090,6 +3152,8 @@ class RunHeliosDirectOperator(bpy.types.Operator):
                 snapshot_survey_leg(platform_object, context.scene)
                 for platform_object in platform_objects
             ]
+            if motions:
+                configure_dynamic_leg(legs[0], context.scene)
             helios_memory.validate_survey_configuration(
                 next(iter(scanner_names)),
                 next(iter(platform_names)),
@@ -3101,13 +3165,22 @@ class RunHeliosDirectOperator(bpy.types.Operator):
             self.report({'ERROR'}, f"HELIOS validation failed: {exc}")
             return {'CANCELLED'}
 
+        scene_files = None
+        scene_xml = None
         try:
-            depsgraph = context.evaluated_depsgraph_get()
-            meshes = [
-                snapshot_blender_mesh(obj, depsgraph)
-                for obj in scene_objects
-            ]
+            if motions:
+                scene_files = TemporaryDirectory(prefix="helios_builder_dynamic_")
+                scene_xml = export_scene_objects(context, scene_objects, scene_files.name, motions)
+                meshes = []
+            else:
+                depsgraph = context.evaluated_depsgraph_get()
+                meshes = [
+                    snapshot_blender_mesh(obj, depsgraph)
+                    for obj in scene_objects
+                ]
         except Exception as exc:
+            if scene_files is not None:
+                scene_files.cleanup()
             self.report({'ERROR'}, f"Could not prepare in-memory survey: {exc}")
             return {'CANCELLED'}
 
@@ -3125,11 +3198,15 @@ class RunHeliosDirectOperator(bpy.types.Operator):
             scanner_mount=scanner_mount,
             trajectory=trajectory,
             max_preview_points=max_preview_points,
+            scene_xml=scene_xml,
         )
         preview_callback = None
         if context.scene.helios_live_checkbox:
             preview_animation = None
-            if platform_mode == "MLS" and animation_frame_range is not None:
+            if motions:
+                fps = context.scene.render.fps / (context.scene.render.fps_base or 1.0)
+                preview_animation = (context.scene.frame_start, context.scene.frame_end, fps)
+            elif platform_mode == "MLS" and animation_frame_range is not None:
                 fps_base = context.scene.render.fps_base or 1.0
                 fps = context.scene.render.fps / fps_base
                 preview_animation = (
@@ -3158,7 +3235,7 @@ class RunHeliosDirectOperator(bpy.types.Operator):
         _DIRECT_RUN_CANCEL_EVENT.clear()
         _DIRECT_RUN_THREAD = threading.Thread(
             target=run_helios_memory_worker,
-            args=(snapshot, preview_callback, _DIRECT_RUN_CANCEL_EVENT),
+            args=(snapshot, preview_callback, _DIRECT_RUN_CANCEL_EVENT, scene_files),
             name="HELIOSInMemoryRun",
             daemon=True,
         )
