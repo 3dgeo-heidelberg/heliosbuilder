@@ -2896,7 +2896,9 @@ def snapshot_survey_leg(platform_object, scene):
     rotation_start, rotation_stop = scanner_rotation_interval(
         platform_object,
         full_revolution_if_equal=(
-            not advanced_enabled and optics_type == "rotating"
+            not advanced_enabled
+            and platform_object.get("platform_mode", "TLS") == "TLS"
+            and optics_type == "rotating"
         ),
     )
     if fixed_cone:

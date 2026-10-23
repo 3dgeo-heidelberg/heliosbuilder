@@ -1145,6 +1145,15 @@ def platform_uses_conic_fov_preview(scene, platform_obj=None):
     return platform_mode_for_fov_preview(scene, platform_obj) in {"ALS", "ULS"}
 
 
+def scanner_uses_fan_fov_preview(scene, platform_obj=None, scanner_key=None):
+    scanner_key = scanner_key or scene.scannerStgs_name
+    return (
+        platform_mode_for_fov_preview(scene, platform_obj) in {"ALS", "ULS"}
+        and get_scanner_optics_type(scene, scanner_key) in {"rotating", "oscillating"}
+        and not scanner_has_fixed_vertical_channels(scene.helios_root, scanner_key)
+    )
+
+
 def get_scanner_xml_scan_half_angle(scene, scanner_key=None):
     scanner = get_scanner_definition(scene.helios_root, scanner_key or scene.scannerStgs_name)
     if scanner is None:
@@ -1177,6 +1186,9 @@ def get_conic_fov_half_angle(scene, platform_obj=None, scanner_key=None):
     fixed_cone_half_angle = get_fixed_cone_half_angle(scene, scanner_key)
     if fixed_cone_half_angle is not None:
         return fixed_cone_half_angle
+
+    if scanner_uses_fan_fov_preview(scene, platform_obj, scanner_key):
+        return None
 
     if platform_uses_conic_fov_preview(scene, platform_obj):
         return get_scene_cone_half_angle(scene, scanner_key)
@@ -1482,7 +1494,7 @@ def scanner_direction_from_angles(
 ):
     """Convert HELIOS horizontal and vertical angle conventions to a vector."""
     horizontal_rad = math.radians(horizontal_deg)
-    vertical_rad = math.radians(max(-90.0, min(90.0, vertical_deg)))
+    vertical_rad = math.radians(vertical_deg)
 
     head_rotation = Matrix.Rotation(horizontal_rad, 3, Vector((0.0, 0.0, 1.0)))
     vertical_rotation = Matrix.Rotation(vertical_rad, 3, Vector((1.0, 0.0, 0.0)))
@@ -1577,6 +1589,26 @@ def build_scanner_fov_mesh_data(
     platform_obj=None,
 ):
     """Create vertices, edges, and faces for the current scanner FOV preview."""
+    if scanner_uses_fan_fov_preview(scene, platform_obj, scanner_key):
+        distance = max(0.1, scene.scannerFov_preview_range)
+        minimum = scene.scannerStgs_min_vertical_angle
+        maximum = scene.scannerStgs_max_vertical_angle
+        segment_count = max(1, min(72, int(abs(maximum - minimum) / 5.0) + 1))
+        vertices = [tuple(origin)]
+        for index in range(segment_count + 1):
+            angle = minimum + (maximum - minimum) * index / segment_count
+            vertices.append(tuple(origin + scanner_direction_from_angles(
+                scene.scannerStgs_rotation_start_angle,
+                angle,
+                distance,
+                orientation_matrix,
+                beam_origin_matrix,
+            )))
+        edges = [(0, 1), (0, len(vertices) - 1)]
+        edges.extend((index, index + 1) for index in range(1, len(vertices) - 1))
+        faces = [(0, index, index + 1) for index in range(1, len(vertices) - 1)]
+        return vertices, edges, faces
+
     fixed_cone_half_angles = get_fixed_cone_half_angles(scene, scanner_key)
     conic_fov_half_angle = (
         fixed_cone_half_angles
