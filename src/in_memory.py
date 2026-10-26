@@ -147,6 +147,7 @@ def _helios_material(material_snapshot):
 
 def _build_scene(mesh_snapshots):
     import helios
+    import _helios
 
     scene_parts = []
     for mesh_snapshot in mesh_snapshots:
@@ -161,7 +162,10 @@ def _build_scene(mesh_snapshots):
             if len(indices) == triangle_count:
                 scene_part.update_material(material)
             elif indices:
-                scene_part.update_material(material, indices=indices)
+                # The Python indices helper repeatedly copies the full primitive list.
+                _helios.apply_material_to_primitives_indices(
+                    scene_part._cpp_object, material._cpp_object, indices,
+                )
         scene_parts.append(scene_part)
 
     return helios.StaticScene(scene_parts=scene_parts)

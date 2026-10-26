@@ -49,6 +49,9 @@ BASIC_SCANNER_SETTING_KEYS = (
 HELIOS_SCRIPT_METADATA_BEGIN = "# HELIOS_BUILDER_METADATA_BEGIN"
 HELIOS_SCRIPT_METADATA_END = "# HELIOS_BUILDER_METADATA_END"
 
+_PENDING_CURVE_TRAJECTORIES = set()
+_updating_curve_trajectories = False
+
 _DIRECT_RUN_LOCK = threading.Lock()
 _DIRECT_RUN_THREAD = None
 _DIRECT_RUN_CANCEL_EVENT = threading.Event()
@@ -1217,6 +1220,8 @@ class PlatformImportHelpers:
         """Evaluate one Blender curve spline into ordered world-space points."""
         if curve_obj is None or curve_obj.type != 'CURVE':
             raise ValueError("Select a curve object for the trajectory.")
+        if curve_obj.mode == 'EDIT':
+            curve_obj.update_from_editmode()
         if len(curve_obj.data.splines) != 1:
             raise ValueError("The trajectory curve must contain exactly one spline. The selected object is either empty or contains multiple disconnected splines.")
 
@@ -1316,7 +1321,10 @@ class PlatformImportHelpers:
         if fps <= 0.0:
             raise ValueError("Scene frame rate must be greater than zero.")
 
+        old_action = getattr(platform_obj.animation_data, "action", None)
         platform_obj.animation_data_clear()
+        if old_action is not None and old_action.users == 0:
+            bpy.data.actions.remove(old_action)
         platform_obj.rotation_mode = 'XYZ'
         current_frame = 1.0
         last_frame = 1
@@ -1352,6 +1360,59 @@ class PlatformImportHelpers:
 
         scene.frame_end = last_frame
         return len(waypoints)
+
+
+def platform_trajectory_curve(platform):
+    curve = platform.get("trajectory_curve")
+    return bpy.data.objects.get(curve) if isinstance(curve, str) else curve
+
+
+def queue_platform_curve_trajectory_update(platform):
+    if platform_trajectory_curve(platform) is not None:
+        _PENDING_CURVE_TRAJECTORIES.add(platform.name)
+
+
+def queue_curve_trajectory_updates(scene, depsgraph):
+    if _updating_curve_trajectories:
+        return
+    updated = {update.id.original for update in depsgraph.updates}
+    for platform in scene.objects:
+        curve = platform_trajectory_curve(platform)
+        if curve is not None and (curve in updated or curve.data in updated):
+            _PENDING_CURVE_TRAJECTORIES.add(platform.name)
+
+
+def update_curve_trajectories(context):
+    global _updating_curve_trajectories
+    pending = _PENDING_CURVE_TRAJECTORIES.copy()
+    _PENDING_CURVE_TRAJECTORIES.clear()
+    if not pending:
+        return
+    scene = context.scene
+    frame, subframe = scene.frame_current, scene.frame_subframe
+    helpers = PlatformImportHelpers()
+    _updating_curve_trajectories = True
+    try:
+        for name in pending:
+            platform = scene.objects.get(name)
+            if platform is None:
+                continue
+            curve = platform_trajectory_curve(platform)
+            if curve is None:
+                continue
+            try:
+                waypoints = helpers.curve_trajectory_waypoints(context, curve)
+                helpers.animate_platform_waypoints(
+                    scene, platform, waypoints,
+                    platform.get("platform_speed", scene.platform_speed),
+                )
+                platform["trajectory_curve"] = curve
+                platform["waypoints"] = [list(point) for point in waypoints]
+            except ValueError as exc:
+                print(f"Could not update trajectory for {name}: {exc}")
+    finally:
+        scene.frame_set(frame, subframe=subframe)
+        _updating_curve_trajectories = False
 
 
 class ImportFromScript(PlatformImportHelpers, bpy.types.Operator, ImportHelper):
@@ -1793,7 +1854,7 @@ class ImportPlatformOperator(PlatformImportHelpers, bpy.types.Operator, ImportHe
         elif scene.platform_mode in ['MLS', 'ULS', 'ALS']:
             if curve_waypoints is not None:
                 obj["trj_file_file"] = ""
-                obj["trajectory_curve"] = curve_obj.name
+                obj["trajectory_curve"] = curve_obj
                 waypoint_count = self.animate_platform_waypoints(
                     scene,
                     obj,

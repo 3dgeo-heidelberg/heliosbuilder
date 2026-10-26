@@ -228,6 +228,7 @@ class HELIOS_Platform_SubPanel(bpy.types.Panel):
     def draw(self, context):
         sync_active_platform_for_panel_draw(context)
         layout = self.layout
+        layout.enabled = context.active_object is None or context.active_object.type != 'CURVE'
         scene = context.scene
         if not require_scene_properties(
             layout,

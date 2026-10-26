@@ -238,6 +238,7 @@ def update_platform_speed(self, context):
         return
 
     platform_obj["platform_speed"] = scene.platform_speed
+    queue_platform_curve_trajectory_update(platform_obj)
 
 
 def trajectory_curve_poll(self, obj):
@@ -505,8 +506,10 @@ def sync_active_platform_to_scene(context=None, force=False, redraw=True):
 
 
 @persistent
-def sync_active_platform_to_scene_on_depsgraph(_scene, *_args):
+def sync_active_platform_to_scene_on_depsgraph(_scene, depsgraph=None):
     try:
+        if depsgraph is not None:
+            queue_curve_trajectory_updates(_scene, depsgraph)
         sync_active_platform_to_scene(bpy.context)
     except Exception:
         pass
@@ -514,6 +517,7 @@ def sync_active_platform_to_scene_on_depsgraph(_scene, *_args):
 
 def sync_active_platform_to_scene_timer():
     try:
+        update_curve_trajectories(bpy.context)
         sync_active_platform_to_scene(bpy.context)
         refresh_scanner_fov_preview_if_mount_changed(bpy.context)
     except Exception:
