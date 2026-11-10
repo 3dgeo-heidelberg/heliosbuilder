@@ -724,6 +724,53 @@ def write_commented_helios_metadata(script_file, metadata):
     script_file.write(f"{HELIOS_SCRIPT_METADATA_END}\n")
 
 
+def write_numpy_survey_output(script_file):
+    """Export the measurements and trajectory returned by an NPY survey."""
+    script_file.write('''# Export raw measurements and the simulated trajectory beside this script.
+from pathlib import Path
+import csv
+import laspy
+import numpy as np
+
+script_path = Path(__file__).resolve()
+if len(pc) == 0:
+    raise RuntimeError("Survey returned no points; no point-cloud export was written")
+header = laspy.LasHeader(point_format=3, version="1.2")
+header.generating_software = f"HELIOS++{helios.__version__}"[:32]
+header.offsets = np.min(pc["position"], axis=0)
+header.scales = np.array([0.001, 0.001, 0.001])
+# Keep the simulator's full values, avoiding collisions with standard LAS fields.
+extra_fields = {
+    name: f"{name}_raw" if name in {
+        "intensity", "return_number", "number_of_returns", "classification"
+    } else name
+    for name in pc.dtype.names if name not in {"gps_time", "point_source_id"}
+}
+header.add_extra_dims([
+    laspy.ExtraBytesParams(name=destination, type=pc.dtype.fields[source][0])
+    for source, destination in extra_fields.items()
+])
+las = laspy.LasData(header)
+las.x = pc["position"][:, 0]
+las.y = pc["position"][:, 1]
+las.z = pc["position"][:, 2]
+for source, destination in extra_fields.items():
+    las[destination] = pc[source]
+las.point_source_id = pc["point_source_id"]
+las.gps_time = pc["gps_time"]
+las.write(script_path.with_suffix(".laz"))
+
+with script_path.with_name(f"{script_path.stem}_traj.csv").open("w", newline="") as file:
+    writer = csv.writer(file)
+    writer.writerow(["gps_time", "x", "y", "z", "roll", "pitch", "yaw"])
+    writer.writerows(zip(
+        traj["gps_time"], traj["position"][:, 0], traj["position"][:, 1],
+        traj["position"][:, 2], traj["roll"], traj["pitch"], traj["yaw"],
+    ))
+
+''')
+
+
 def parse_helios_script(script_path):
     """Extract scene and survey settings from an auto-generated HELIOS script."""
     with open(script_path, "r", encoding="utf-8") as script_file:
@@ -2762,12 +2809,17 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                     script_file.write(")\n")
 
                 output_dir = survey_dir
-                script_file.write("result = survey.run(\n")
+                if scene.format_dropdown == 'NPY':
+                    script_file.write("pc, traj = survey.run(\n")
+                else:
+                    script_file.write("result = survey.run(\n")
                 script_file.write("    verbosity=LogVerbosity.{},\n".format(scene.verbosity_dropdown))
                 script_file.write("    format=OutputFormat.{},\n".format(scene.format_dropdown))
                 script_file.write("    output_dir={!r},\n".format(output_dir))
                 script_file.write("    live={}\n".format(scene.helios_live_checkbox and not motions))
                 script_file.write(")\n\n")
+                if scene.format_dropdown == 'NPY':
+                    write_numpy_survey_output(script_file)
                 write_commented_helios_metadata(
                     script_file,
                     build_helios_script_metadata(scene, platform_objects),
