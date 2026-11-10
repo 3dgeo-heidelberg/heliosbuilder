@@ -15,6 +15,7 @@ import time
 import traceback
 from mathutils import Vector
 from datetime import datetime
+from decimal import Decimal
 from tempfile import TemporaryDirectory
 from bpy.props import StringProperty
 from bpy_extras.io_utils import ImportHelper
@@ -2404,7 +2405,9 @@ def export_scene_objects(context, objects, directory, motions=None):
                 if step + 1 < len(sequence_steps):
                     attributes["next"] = f"object_{index}_frame_{step + 1}"
                 sequence = ET.SubElement(part, "dmotion", attributes)
-                vector_text = lambda values: ";".join(f"{value:.12g}" for value in values)
+                vector_text = lambda values: ";".join(
+                    format(Decimal(f"{value:.12g}"), "f") for value in values
+                )
                 if abs(angle) > 1e-8:
                     ET.SubElement(sequence, "motion", type="rotation", axis=vector_text(axis),
                                   angle=f"{angle:.12g}", center=vector_text(center), autoCRS="1")

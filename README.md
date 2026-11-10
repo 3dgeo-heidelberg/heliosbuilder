@@ -23,8 +23,8 @@ In a compact Blender add-on, create your own scene and run the survey directly i
 1. Clone the repository
 
    ```bash
-   git clone https://github.com/wialb/HeliosBuilder.git
-   cd HeliosBuilder
+   git clone https://github.com/3dgeo-heidelberg/heliosbuilder.git
+   cd heliosbuilder
    ```
 
 2. Set up the conda environment
@@ -146,6 +146,8 @@ The **HELIOS++** panel is available in the 3D Viewport sidebar. It is organized 
    - **Create** saves a standalone HELIOS++ Python script and its scene files.
    - **Run** starts the survey directly in Blender and writes the point cloud in your output folder. Use **Stop** to cancel the ongoing simulation and delete the partial survey results.
 8. Click **Open containing folder** to access the exported survey or completed point cloud.
+
+Selected meshes with animated translation or rotation are exported automatically as a dynamic HELIOS++ scene. Set Blender's **Start/End frames** to the survey interval and use one visible platform. For TLS, scanner head rotation is adjusted to cover the chosen horizontal range over that interval. Animated scale and mesh deformation are not supported. Blender's point preview remains available; exported dynamic scripts disable HELIOS++'s built-in live viewer.
 
 ## 📜 License
 
