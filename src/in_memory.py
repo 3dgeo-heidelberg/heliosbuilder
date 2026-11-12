@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 
-LIVE_PREVIEW_PERIOD_SECONDS = 0.25
+LIVE_PREVIEW_PERIOD_SECONDS = 1/24
 LIVE_PREVIEW_VOXEL_SIZE = 0.10
 
 

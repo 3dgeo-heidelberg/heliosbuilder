@@ -563,7 +563,9 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
             else state["finished_at"]
         )
         elapsed = max(0.0, elapsed_end - state["started_at"])
-        if elapsed >= 60.0:
+        if elapsed >= 3600.0:
+            elapsed_text = f"{int(elapsed // 3600)} h {int(elapsed % 3600 // 60):02d} m {elapsed % 60:04.1f} s"
+        elif elapsed >= 60.0:
             elapsed_text = f"{int(elapsed // 60)} m {elapsed % 60:04.1f} s"
         else:
             elapsed_text = f"{elapsed:.1f} s"
@@ -609,7 +611,7 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
                 )
                 open_folder.directory = os.path.dirname(script_path)
         elif state["status"] == "Completed":
-            layout.label(text=f"Simulation completed in {elapsed:.1f} s", icon='CHECKMARK')
+            layout.label(text=f"Simulation completed in {elapsed_text}", icon='CHECKMARK')
             if state["result"]:
                 result_path = state["result"]
                 result_extension = os.path.splitext(result_path)[1].lower()
