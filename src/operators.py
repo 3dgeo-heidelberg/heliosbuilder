@@ -354,7 +354,7 @@ def direct_run_redraw_timer():
     except Exception:
         pass
     return (
-        0.25
+        1/24
         if get_direct_run_state()["running"]
         or _DIRECT_RUN_THREAD is not None
         or not _DIRECT_RUN_PREVIEW_QUEUE.empty()
@@ -2506,6 +2506,13 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
 
     bl_idname = "wm.create_helios_script"
     bl_label = "Create HELIOS++ script"
+
+    @classmethod
+    def poll(cls, context):
+        if get_direct_run_state()["running"]:
+            cls.poll_message_set("A HELIOS++ simulation is already running")
+            return False
+        return True
 
     def execute(self, context):
         scene = context.scene
