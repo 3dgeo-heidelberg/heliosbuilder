@@ -54,13 +54,18 @@ HELIOS_OBJECT_SETTINGS_KEY = "__all__"
 _ENUM_ITEM_CACHE = {}
 _SCANNER_FOV_MOUNT_SIGNATURE = None
 SUPPORTED_PLATFORM_KEYS = ("tripod", "simple_linearpath")
-LIVOX_FOV_HALF_ANGLES = {
+FIXED_FOV_HALF_ANGLES = {
     "livox_mid40": (19.2, 19.2),
     "livox_mid70": (35.2, 35.2),
     "livox_mid70_als": (35.2, 35.2),
     "livox_mid100": (49.2, 19.2),
     # The ALS profile rotates the three Mid-100 channels around local X.
     "livox_mid100_als": (19.2, 49.2),
+    # DJI's nominal FOV as half-angles along HELIOS-local X and Z.
+    # The L2's horizontal sweep is along local Z in the HELIOS beam model.
+    # https://enterprise.dji.com/zenmuse-l2/faq
+    "dji_zenmuse_l2_repetitive": (1.5, 35.0),
+    "dji_zenmuse_l2_non_repetitive": (37.5, 35.0),
 }
 
 _BBOX_QUERY_SCRIPT = """
@@ -1099,9 +1104,9 @@ def optics_uses_fixed_cone(optics_type):
 
 
 def get_fixed_cone_half_angle(scene, scanner_key=None):
-    """Return the scanner XML half-angle for fixed cone-like deflectors."""
+    """Return the largest preview half-angle for a fixed FOV scanner."""
     scanner_key = scanner_key or scene.scannerStgs_name
-    effective_half_angles = LIVOX_FOV_HALF_ANGLES.get(scanner_key)
+    effective_half_angles = FIXED_FOV_HALF_ANGLES.get(scanner_key)
     if effective_half_angles is not None:
         return max(effective_half_angles)
 
@@ -1128,9 +1133,9 @@ def get_fixed_cone_half_angle(scene, scanner_key=None):
 
 
 def get_fixed_cone_half_angles(scene, scanner_key=None):
-    """Return horizontal and vertical half-angles for a fixed FOV preview."""
+    """Return half-angles along scanner-local X and Z for a fixed FOV preview."""
     scanner_key = scanner_key or scene.scannerStgs_name
-    effective_half_angles = LIVOX_FOV_HALF_ANGLES.get(scanner_key)
+    effective_half_angles = FIXED_FOV_HALF_ANGLES.get(scanner_key)
     if effective_half_angles is not None:
         return effective_half_angles
 

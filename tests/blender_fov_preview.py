@@ -8,6 +8,7 @@ import sys
 import bpy
 import numpy as np
 from pathlib import Path
+from mathutils import Matrix, Vector
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import src
 from src import utils, ui
@@ -180,3 +181,17 @@ bpy.data.objects.remove(platforms[1],do_unlink=True)
 tick()
 assert owners()==[]
 print('DESELECTED_ANIMATION_AND_OWNER_DELETION_OK',flush=True)
+
+# HELIOS sweeps the Zenmuse's horizontal FOV along scanner-local Z.
+for scanner_key, expected_xz in (
+    ('dji_zenmuse_l2_repetitive', (3, 70)),
+    ('dji_zenmuse_l2_non_repetitive', (75, 70)),
+):
+    vertices, _, _ = utils.build_scanner_fov_mesh_data(
+        scene, Vector((0, 0, 0)), Matrix.Identity(3), Matrix.Identity(3), scanner_key,
+    )
+    x, y, z = np.asarray(vertices[1:]).T
+    span_x = np.ptp(np.degrees(np.arctan2(x, y)))
+    span_z = np.ptp(np.degrees(np.arctan2(z, y)))
+    assert np.allclose((span_x, span_z), expected_xz, atol=1e-4)
+    print(f'{scanner_key}: {span_x:.2f}° local X × {span_z:.2f}° local Z', flush=True)
