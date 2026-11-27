@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 import traceback
-from mathutils import Vector
+from mathutils import Vector, Euler
 from datetime import datetime
 from decimal import Decimal
 from tempfile import TemporaryDirectory
@@ -1376,6 +1376,7 @@ class PlatformImportHelpers:
         platform_obj.rotation_mode = 'XYZ'
         current_frame = 1.0
         last_frame = 1
+        previous_rotation = None
 
         for index, waypoint in enumerate(waypoints):
             if index < len(waypoints) - 1:
@@ -1387,7 +1388,11 @@ class PlatformImportHelpers:
             if distance > 0.0:
                 yaw = math.atan2(direction.y, direction.x) - math.pi / 2
                 pitch = -math.asin(direction.z / distance)
-                platform_obj.rotation_euler = (0.0, pitch, yaw)
+                rotation = Euler((0.0, pitch, yaw), 'XYZ')
+                if previous_rotation is not None:
+                    rotation.make_compatible(previous_rotation)
+                platform_obj.rotation_euler = rotation
+                previous_rotation = rotation.copy()
 
             if index > 0:
                 segment_length = (

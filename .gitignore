@@ -216,3 +216,6 @@ __marimo__/
 output/
 *.laz
 *.las
+
+# misc
+cmd.txt

@@ -396,7 +396,7 @@ def set_scene_prop_if_present(scene, platform_obj, key):
         value = bool(value)
     elif key == "scannerStgs_pulse_freq":
         value = int(value)
-    elif key.startswith("scanner_info_"):
+    elif key == "scannerStgs_spacing_mode" or key.startswith("scanner_info_"):
         value = str(value)
     else:
         value = float(value)
@@ -517,6 +517,7 @@ def sync_active_platform_to_scene_on_depsgraph(_scene, depsgraph=None):
 
 def sync_active_platform_to_scene_timer():
     try:
+        sync_scanner_mount_visibility(bpy.context)
         update_curve_trajectories(bpy.context)
         sync_active_platform_to_scene(bpy.context)
         refresh_scanner_fov_preview_if_mount_changed(bpy.context)
@@ -696,7 +697,7 @@ def register():
     # From HELIOS++ wiki: If the verticalResolution_deg or horizontalResolution_deg cannot be achieved due to scanner constraints (e.g. due to the scanFreqMin_Hz/scanFreqMax_Hz or the headRotatePerSecMax_deg values defined above), an error message will be printed and execution will be stopped.
     scene.scannerStgs_vertical_res = FloatProperty(name="Vertical Resolution", default=get_scanner_setting_default("vertical_resolution", 0.0), update=update_scanner_settings, precision=4, description="Targeted resolution in degrees within the scan plane.")
     scene.scannerStgs_horizontal_res = FloatProperty(name="Horizontal Resolution", default=get_scanner_setting_default("horizontal_resolution", 0.0), update=update_scanner_settings, precision=4, description= "Targeted resolution in degrees in the direction of the head rotation (for static platforms).")
-    scene.scannerFov_preview_enabled = BoolProperty(name="Show FOV Preview", default=False, update=update_scanner_fov_preview, description="Display a non-rendered preview of the current scanner field of view for visible platforms.")
+    scene.scannerFov_preview_enabled = BoolProperty(name="Show FOV Preview", default=False, update=update_scanner_fov_preview, description="Preview the selected platform's scanner field of view, retaining it when selection is cleared.")
     scene.scannerFov_preview_range = FloatProperty(name="FOV Preview Range", default=5.0, min=0.1, update=update_scanner_fov_preview, description="Distance in meters used to draw the scanner field-of-view preview.")
 
     scene.scannerStgs_name = EnumProperty(

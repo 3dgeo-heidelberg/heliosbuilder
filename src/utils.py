@@ -793,6 +793,18 @@ def is_scanner_mount_object(obj):
     return bool(obj and obj.get(SCANNER_MOUNT_PROP))
 
 
+def sync_scanner_mount_visibility(context):
+    """Mirror each platform's viewport visibility onto its scanner mount."""
+    view_layer = context.view_layer
+    for mount in view_layer.objects:
+        if not is_scanner_mount_object(mount) or mount.parent is None:
+            continue
+        # The Outliner eye only hides the platform, so its mount must follow explicitly.
+        hidden = not mount.parent.visible_get(view_layer=view_layer)
+        if mount.hide_get(view_layer=view_layer) != hidden:
+            mount.hide_set(hidden, view_layer=view_layer)
+
+
 def platform_object_from_object(obj):
     """Resolve a platform root from the platform itself or one of its children."""
     current = obj
@@ -1722,8 +1734,25 @@ def build_scanner_fov_mesh_data(
     return vertices, edges, faces
 
 
+def scanner_fov_preview_platform(context):
+    """Use the selected platform, retaining the preview's owner on deselection."""
+    from . import active_platform_object_for_ui_sync
+
+    platform_obj = active_platform_object_for_ui_sync(context)
+    if platform_obj is not None:
+        return platform_obj
+    for preview in context.scene.objects:
+        if is_scanner_fov_preview_object(preview):
+            owner_name = (preview.parent.name if preview.parent is not None
+                          else preview.get(SCANNER_FOV_PREVIEW_PLATFORM_PROP, ""))
+            platform_obj = context.scene.objects.get(owner_name)
+            if platform_obj is not None:
+                return platform_obj
+    return None
+
+
 def refresh_scanner_fov_previews(context):
-    """Rebuild scanner FOV previews for visible platform objects."""
+    """Rebuild only the chosen platform's FOV, even after deselection."""
     global _SCANNER_FOV_MOUNT_SIGNATURE
 
     scene = context.scene
@@ -1732,25 +1761,15 @@ def refresh_scanner_fov_previews(context):
         clear_scanner_fov_previews()
         return 0
 
-    previews = {
-        obj.get(SCANNER_FOV_PREVIEW_PLATFORM_PROP): obj
-        for obj in bpy.data.objects
+    previews = [
+        obj for obj in scene.objects
         if is_scanner_fov_preview_object(obj)
-    }
-    material = get_scanner_fov_preview_material()
-    platform_objects = []
-    for obj in context.view_layer.objects:
-        try:
-            if (
-                obj.visible_get()
-                and "platform_" in obj.name.lower()
-                and not is_scanner_fov_preview_object(obj)
-            ):
-                platform_objects.append(obj)
-        except AttributeError:
-            pass
+    ]
+    platform_obj = scanner_fov_preview_platform(context)
+    view_layer = context.view_layer
+    visible = False
 
-    for platform_obj in platform_objects:
+    if platform_obj is not None:
         ensure_scanner_mount(context, platform_obj)
         scanner_key = platform_obj.get("scannerStgs_name", scene.scannerStgs_name)
         origin, orientation_matrix, beam_origin_matrix = get_platform_scanner_preview_transform(
@@ -1766,57 +1785,59 @@ def refresh_scanner_fov_previews(context):
             scanner_key,
             platform_obj,
         )
-        preview = previews.pop(platform_obj.name, None)
+        preview = next((obj for obj in previews if obj.parent == platform_obj or (
+            obj.parent is None and obj.get(SCANNER_FOV_PREVIEW_PLATFORM_PROP) == platform_obj.name
+        )), None)
         if preview is None:
             mesh = bpy.data.meshes.new(f"scanner_fov_{platform_obj.name}_preview_mesh")
             preview = bpy.data.objects.new(f"Scanner_FOV_{platform_obj.name}", mesh)
-            preview.data.materials.append(material)
+            mesh.materials.append(get_scanner_fov_preview_material())
             preview[SCANNER_FOV_PREVIEW_PROP] = True
-            preview[SCANNER_FOV_PREVIEW_PLATFORM_PROP] = platform_obj.name
-            context.scene.collection.objects.link(preview)
+            scene.collection.objects.link(preview)
         else:
+            previews.remove(preview)
             mesh = preview.data
             mesh.clear_geometry()
+
+        preview.parent = platform_obj
+        preview[SCANNER_FOV_PREVIEW_PLATFORM_PROP] = platform_obj.name
         mesh.from_pydata(vertices, edges, faces)
+        mesh.transform(platform_obj.matrix_world.inverted_safe())
         mesh.update()
 
         preview.show_wire = True
         preview.show_in_front = True
         preview.hide_render = True
         preview.hide_select = True
-        preview.select_set(False)
+        visible = platform_obj.visible_get(view_layer=view_layer)
+        if preview.name in view_layer.objects:
+            # Hiding an object with the Outliner eye does not hide its children.
+            preview.hide_set(not visible, view_layer=view_layer)
+            preview.select_set(False, view_layer=view_layer)
 
-    for preview in previews.values():
+    for preview in previews:
         mesh = preview.data
         bpy.data.objects.remove(preview, do_unlink=True)
         if mesh.users == 0:
             bpy.data.meshes.remove(mesh)
 
     _SCANNER_FOV_MOUNT_SIGNATURE = scanner_fov_mount_signature(context)
-    return len(platform_objects)
+    return int(visible)
 
 
 def scanner_fov_mount_signature(context):
-    signature = []
-    for platform_obj in context.view_layer.objects:
-        try:
-            if not platform_obj.visible_get():
-                continue
-        except AttributeError:
-            continue
-        if not platform_obj.name.lower().startswith("platform_"):
-            continue
+    platform_obj = scanner_fov_preview_platform(context)
+    if platform_obj is None:
+        return ()
 
-        mount_obj = find_scanner_mount(platform_obj)
-        if mount_obj is None:
-            continue
-        matrix_values = tuple(
-            round(float(value), 7)
-            for row in mount_obj.matrix_world
-            for value in row
-        )
-        signature.append((platform_obj.name, mount_obj.name, matrix_values))
-    return tuple(signature)
+    mount_obj = find_scanner_mount(platform_obj)
+    matrix = mount_obj.matrix_world if mount_obj is not None else platform_obj.matrix_world
+    matrix_values = tuple(
+        round(float(value), 7)
+        for row in matrix
+        for value in row
+    )
+    return (platform_obj.name, platform_obj.visible_get(view_layer=context.view_layer), matrix_values)
 
 
 def refresh_scanner_fov_preview_if_mount_changed(context):
@@ -2710,6 +2731,7 @@ def sample_platform_animation_trajectory(scene, platform_obj, frame_range=None):
     original_frame = scene.frame_current
     original_subframe = getattr(scene, "frame_subframe", 0.0)
     depsgraph = bpy.context.evaluated_depsgraph_get()
+    previous_rotation = None
 
     try:
         for index, frame in enumerate(sample_frames):
@@ -2720,7 +2742,12 @@ def sample_platform_animation_trajectory(scene, platform_obj, frame_range=None):
             evaluated_obj = platform_obj.evaluated_get(depsgraph)
             matrix_world = evaluated_obj.matrix_world.copy()
             location = matrix_world.to_translation()
-            rotation = matrix_world.to_euler('XYZ')
+            rotation = (
+                matrix_world.to_euler('XYZ', previous_rotation)
+                if previous_rotation is not None
+                else matrix_world.to_euler('XYZ')
+            )
+            previous_rotation = rotation.copy()
             
             trajectory_data[index]["t"] = time_seconds
             trajectory_data[index]["roll"] = math.degrees(rotation.x)

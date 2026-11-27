@@ -201,12 +201,12 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
         fov_col = layout.column(align=True)
         fov_col.separator()
         fov_toggle_row = fov_col.row(align=True)
-        fov_toggle_row.enabled = has_active_platform or has_active_fov_preview
+        fov_toggle_row.enabled = has_active_platform or has_active_fov_preview or scene.scannerFov_preview_enabled
         fov_toggle_row.prop(scene, "scannerFov_preview_enabled", text="Show approximate FOV preview")
 
         if scene.scannerFov_preview_enabled:
             row = fov_col.row(align=True)
-            row.enabled = has_active_platform or has_active_fov_preview
+            row.enabled = has_active_platform or has_active_fov_preview or scene.scannerFov_preview_enabled
             row_split = row.split(factor=0.9, align=True)
             left_side = row_split.row(align=True)
             left_side.prop(scene, "scannerFov_preview_range", text="Range")
