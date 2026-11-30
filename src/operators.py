@@ -3336,7 +3336,7 @@ class RunHeliosDirectOperator(bpy.types.Operator):
             if motions:
                 fps = context.scene.render.fps / (context.scene.render.fps_base or 1.0)
                 preview_animation = (context.scene.frame_start, context.scene.frame_end, fps)
-            elif platform_mode == "MLS" and animation_frame_range is not None:
+            elif animation_frame_range is not None:
                 fps_base = context.scene.render.fps_base or 1.0
                 fps = context.scene.render.fps / fps_base
                 preview_animation = (
