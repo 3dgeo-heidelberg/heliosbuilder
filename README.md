@@ -117,7 +117,8 @@ In a compact Blender add-on, create your own scene and run the survey directly i
 
 4. Install the add-on
 
-   * Drag & drop the addon into Blender (`addon/heliosbuilder.zip`)
+   * Download the last release of the addon (`heliosbuilder.zip`)
+   * Drag & drop the addon `.zip` file into Blender
    * The panel appears in the **3D Viewport Sidebar** under the name **HELIOS++**
    * Press `n` in the Blender 3D Viewport to toggle the sidebar
 
