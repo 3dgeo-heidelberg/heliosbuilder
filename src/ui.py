@@ -57,6 +57,16 @@ def active_fov_preview_for_panel_draw(context):
         return None
 
 
+def draw_scanner_mount_orientation(layout, context):
+    layout.label(text="Mount orientation:")
+    mount = find_scanner_mount(active_platform_for_panel_draw(context))
+    if mount is not None:
+        row = layout.row(align=True)
+        for index, axis in enumerate("XYZ"):
+            row.prop(mount, "helios_mount_rotation", index=index, text=axis)
+    layout.operator(ResetScannerMountOperator.bl_idname, text="Reset orientation")
+
+
 class HELIOSPanel(bpy.types.Panel):
     """
     HELIOS++ Add-On UI Panel.
@@ -172,6 +182,9 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
             left_side.prop(scene, "scannerStgs_max_duration", text="Time")
             row_split.label(text="   s")
 
+        if has_fixed_cone:
+            col.separator()
+            draw_scanner_mount_orientation(col, context)
 
         # Just a button to execute the tripod positioning without file import
         row = layout.row(align=True)
@@ -188,12 +201,12 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
         fov_col = layout.column(align=True)
         fov_col.separator()
         fov_toggle_row = fov_col.row(align=True)
-        fov_toggle_row.enabled = has_active_platform or has_active_fov_preview
+        fov_toggle_row.enabled = has_active_platform or has_active_fov_preview or scene.scannerFov_preview_enabled
         fov_toggle_row.prop(scene, "scannerFov_preview_enabled", text="Show approximate FOV preview")
 
         if scene.scannerFov_preview_enabled:
             row = fov_col.row(align=True)
-            row.enabled = has_active_platform or has_active_fov_preview
+            row.enabled = has_active_platform or has_active_fov_preview or scene.scannerFov_preview_enabled
             row_split = row.split(factor=0.9, align=True)
             left_side = row_split.row(align=True)
             left_side.prop(scene, "scannerFov_preview_range", text="Range")
@@ -215,6 +228,7 @@ class HELIOS_Platform_SubPanel(bpy.types.Panel):
     def draw(self, context):
         sync_active_platform_for_panel_draw(context)
         layout = self.layout
+        layout.enabled = context.active_object is None or context.active_object.type != 'CURVE'
         scene = context.scene
         if not require_scene_properties(
             layout,
@@ -439,6 +453,7 @@ class HELIOS_Scanner_Advanced_SubPanel(bpy.types.Panel):
             "helios_root",
             "scannerStgs_name",
             "scannerStgs_advanced_enabled",
+            "scannerStgs_spacing_mode",
             "scannerStgs_pulse_freq",
             "scannerStgs_pulse_freq_choice",
             "scannerStgs_head_rotation",
@@ -462,42 +477,48 @@ class HELIOS_Scanner_Advanced_SubPanel(bpy.types.Panel):
         col = layout.column(align=True)
         col.enabled = scene.scannerStgs_advanced_enabled
 
-        col.label(text="Mount orientation:")
-        row = col.row(align=True)
-        row.operator(OrientScannerMountOperator.bl_idname, text="Orient")
-        row.operator(ResetScannerMountOperator.bl_idname, text="Reset")
+        if get_fixed_cone_half_angle(scene) is None:
+            draw_scanner_mount_orientation(col, context)
 
         col.separator()
         col.label(text="Beam spacing:")
-
-        row = col.row(align=True)
-        row_split = row.split(factor=0.9, align=True)
-        left_side = row_split.row(align=True)
-        left_side.prop(scene, "scannerStgs_head_rotation", text="Head rotation")
-        row_split.label(text="°/s")
-        
-        row = col.row(align=True)
-        row_split = row.split(factor=0.9, align=True)
-        left_side = row_split.row(align=True)
-        left_side.prop(scene, "scannerStgs_scan_freq", text="Scan frequency")
-        row_split.label(text="Hz")
-
         constraints = get_scanner_constraints(scene.helios_root, scene.scannerStgs_name)
-        scan_frequency_range = format_scanner_constraint_range(
-            constraints.get("scan_frequency_min", float("nan")),
-            constraints.get("scan_frequency_max", float("nan")),
-            "Hz",
+        supports_resolution = (
+            scene.platform_mode == "TLS"
+            and get_scanner_optics_type(scene) == "rotating"
         )
-        if scan_frequency_range:
-            col.label(text=scan_frequency_range)
-        
-        col.separator()
-        row = col.row(align=True)
-        row_split = row.split(factor=0.9, align=True)
-        left_side = row_split.row(align=True)
-        left_side.prop(scene, "scannerStgs_horizontal_res", text="H-Res")
-        left_side.prop(scene, "scannerStgs_vertical_res", text="V-Res")
-        row_split.label(text="   °")
+        if supports_resolution:
+            col.prop(scene, "scannerStgs_spacing_mode", text="")
+
+        if supports_resolution and scene.scannerStgs_spacing_mode == 'RESOLUTION':
+            row = col.row(align=True)
+            row_split = row.split(factor=0.9, align=True)
+            left_side = row_split.row(align=True)
+            left_side.prop(scene, "scannerStgs_horizontal_res", text="Horizontal resolution")
+            row_split.label(text="   °")
+            row = col.row(align=True)
+            row_split = row.split(factor=0.9, align=True)
+            left_side = row_split.row(align=True)
+            left_side.prop(scene, "scannerStgs_vertical_res", text="Vertical resolution")
+            row_split.label(text="   °")
+        else:
+            row = col.row(align=True)
+            row_split = row.split(factor=0.9, align=True)
+            left_side = row_split.row(align=True)
+            left_side.prop(scene, "scannerStgs_head_rotation", text="Head rotation")
+            row_split.label(text="°/s")
+            row = col.row(align=True)
+            row_split = row.split(factor=0.9, align=True)
+            left_side = row_split.row(align=True)
+            left_side.prop(scene, "scannerStgs_scan_freq", text="Scan frequency*")
+            row_split.label(text="Hz")
+            scan_frequency_range = format_scanner_constraint_range(
+                constraints.get("scan_frequency_min", float("nan")),
+                constraints.get("scan_frequency_max", float("nan")),
+                "Hz",
+            )
+            if scan_frequency_range:
+                col.label(text=scan_frequency_range)
 
         col.separator()
         col.label(text="Laser properties:")
@@ -542,7 +563,9 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
             else state["finished_at"]
         )
         elapsed = max(0.0, elapsed_end - state["started_at"])
-        if elapsed >= 60.0:
+        if elapsed >= 3600.0:
+            elapsed_text = f"{int(elapsed // 3600)} h {int(elapsed % 3600 // 60):02d} m {elapsed % 60:04.1f} s"
+        elif elapsed >= 60.0:
             elapsed_text = f"{int(elapsed // 60)} m {elapsed % 60:04.1f} s"
         else:
             elapsed_text = f"{elapsed:.1f} s"
@@ -588,7 +611,7 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
                 )
                 open_folder.directory = os.path.dirname(script_path)
         elif state["status"] == "Completed":
-            layout.label(text=f"Simulation completed in {elapsed:.1f} s", icon='CHECKMARK')
+            layout.label(text=f"Simulation completed in {elapsed_text}", icon='CHECKMARK')
             if state["result"]:
                 result_path = state["result"]
                 result_extension = os.path.splitext(result_path)[1].lower()

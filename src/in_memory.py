@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 
-LIVE_PREVIEW_PERIOD_SECONDS = 0.25
+LIVE_PREVIEW_PERIOD_SECONDS = 1/24
 LIVE_PREVIEW_VOXEL_SIZE = 0.10
 
 
@@ -82,6 +82,7 @@ class SurveySnapshot:
     max_preview_points: int
     scanner_mount: ScannerMountSnapshot | None = None
     trajectory: np.ndarray | None = None
+    scene_xml: str | None = None
 
 
 @dataclass
@@ -146,6 +147,7 @@ def _helios_material(material_snapshot):
 
 def _build_scene(mesh_snapshots):
     import helios
+    import _helios
 
     scene_parts = []
     for mesh_snapshot in mesh_snapshots:
@@ -160,7 +162,10 @@ def _build_scene(mesh_snapshots):
             if len(indices) == triangle_count:
                 scene_part.update_material(material)
             elif indices:
-                scene_part.update_material(material, indices=indices)
+                # The Python indices helper repeatedly copies the full primitive list.
+                _helios.apply_material_to_primitives_indices(
+                    scene_part._cpp_object, material._cpp_object, indices,
+                )
         scene_parts.append(scene_part)
 
     return helios.StaticScene(scene_parts=scene_parts)
@@ -375,7 +380,11 @@ def run_survey(
     if snapshot.output_format not in {"LAS", "LAZ", "XYZ"}:
         raise ValueError("In-memory runs require LAS, LAZ, or XYZ point-cloud output.")
 
-    scene = _build_scene(snapshot.meshes)
+    scene = (
+        helios.DynamicScene.from_xml(snapshot.scene_xml)
+        if snapshot.scene_xml is not None
+        else _build_scene(snapshot.meshes)
+    )
     survey = _build_survey(
         snapshot.scanner_name,
         snapshot.platform_name,

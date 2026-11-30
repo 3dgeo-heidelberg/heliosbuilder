@@ -54,13 +54,18 @@ HELIOS_OBJECT_SETTINGS_KEY = "__all__"
 _ENUM_ITEM_CACHE = {}
 _SCANNER_FOV_MOUNT_SIGNATURE = None
 SUPPORTED_PLATFORM_KEYS = ("tripod", "simple_linearpath")
-LIVOX_FOV_HALF_ANGLES = {
+FIXED_FOV_HALF_ANGLES = {
     "livox_mid40": (19.2, 19.2),
     "livox_mid70": (35.2, 35.2),
     "livox_mid70_als": (35.2, 35.2),
     "livox_mid100": (49.2, 19.2),
     # The ALS profile rotates the three Mid-100 channels around local X.
     "livox_mid100_als": (19.2, 49.2),
+    # DJI's nominal FOV as half-angles along HELIOS-local X and Z.
+    # The L2's horizontal sweep is along local Z in the HELIOS beam model.
+    # https://enterprise.dji.com/zenmuse-l2/faq
+    "dji_zenmuse_l2_repetitive": (1.5, 35.0),
+    "dji_zenmuse_l2_non_repetitive": (37.5, 35.0),
 }
 
 _BBOX_QUERY_SCRIPT = """
@@ -392,6 +397,86 @@ def get_settings_for_mtl_material(material_name, settings_by_material_name):
     return settings
 
 
+def import_helios_material_settings(obj_path, imported_objects, mtl_cache, material_cache=None):
+    """Restore HELIOS MTL values on imported materials, without inspecting geometry."""
+    settings_by_name = {}
+    definitions_by_name = {}
+    if material_cache is None:
+        material_cache = {}
+    for mtl_path in get_obj_material_library_paths(obj_path):
+        mtl_path = os.path.abspath(mtl_path)
+        if mtl_path not in mtl_cache:
+            materials = {}
+            definitions = {}
+            settings = None
+            definition = None
+            try:
+                with open(mtl_path, encoding="utf-8", errors="ignore") as mtl_file:
+                    for line in mtl_file:
+                        fields = line.partition("#")[0].strip().split(maxsplit=1)
+                        if len(fields) != 2:
+                            continue
+                        key, value = fields
+                        if key == "newmtl":
+                            settings = materials.setdefault(value, {})
+                            definition = definitions.setdefault(value, [])
+                        elif settings is not None:
+                            definition.append((key, value))
+                            if key.startswith("map_") or key in {"bump", "disp", "decal", "refl", "norm"}:
+                                definition.append(("texture_directory", os.path.dirname(mtl_path)))
+                            if key in HELIOS_MTL_KEYS:
+                                settings[key] = value
+            except OSError as exc:
+                print(f"Could not read HELIOS material settings from {mtl_path}: {exc}")
+            mtl_cache[mtl_path] = (materials, definitions)
+        materials, definitions = mtl_cache[mtl_path]
+        settings_by_name.update(materials)
+        definitions_by_name.update(definitions)
+
+    fields = {
+        "helios_reflectance": ("helios_reflectance", "helios_use_reflectance", float),
+        "helios_classification": ("helios_classification", "helios_use_classification", int),
+        "helios_spectra": ("helios_spectra", "helios_use_spectra", str),
+        "helios_isGround": ("helios_is_ground", "helios_use_is_ground", lambda value: {"true": True, "false": False, "1": True, "0": False}[value.lower()]),
+    }
+    slots = [
+        slot
+        for obj in imported_objects
+        for slot in obj.material_slots
+        if slot.material is not None
+    ]
+    materials = set()
+    for slot in slots:
+        material = slot.material
+        name = material.name
+        if name not in definitions_by_name:
+            name = re.sub(r"\.\d{3,}$", "", name)
+        if name in definitions_by_name:
+            # Separate OBJ exports can repeat the same material in different MTL files.
+            key = (name, tuple(definitions_by_name[name]))
+            shared = material_cache.setdefault(key, material)
+            if shared != material:
+                slot.material = shared
+                if material.users == 0:
+                    bpy.data.materials.remove(material)
+                material = shared
+        materials.add(material)
+    for material in materials:
+        settings = settings_by_name.get(material.name)
+        if settings is None:
+            # Blender appends .001, .002, etc. when a material name already exists.
+            settings = settings_by_name.get(re.sub(r"\.\d{3,}$", "", material.name), {})
+        for key, value in settings.items():
+            attribute, toggle, convert = fields[key]
+            try:
+                setattr(material, attribute, convert(value))
+            except (ValueError, TypeError, KeyError) as exc:
+                print(f"Skipping {key} on material {material.name}: {exc}")
+                continue
+            setattr(material, toggle, True)
+            material.helios_material_enabled = True
+
+
 def patch_mtl_file_with_helios_material_settings(mtl_path, settings_by_material_name):
     """Write HELIOS-specific material settings into one exported MTL file."""
     if not os.path.exists(mtl_path) or not settings_by_material_name:
@@ -713,6 +798,18 @@ def is_scanner_mount_object(obj):
     return bool(obj and obj.get(SCANNER_MOUNT_PROP))
 
 
+def sync_scanner_mount_visibility(context):
+    """Mirror each platform's viewport visibility onto its scanner mount."""
+    view_layer = context.view_layer
+    for mount in view_layer.objects:
+        if not is_scanner_mount_object(mount) or mount.parent is None:
+            continue
+        # The Outliner eye only hides the platform, so its mount must follow explicitly.
+        hidden = not mount.parent.visible_get(view_layer=view_layer)
+        if mount.hide_get(view_layer=view_layer) != hidden:
+            mount.hide_set(hidden, view_layer=view_layer)
+
+
 def platform_object_from_object(obj):
     """Resolve a platform root from the platform itself or one of its children."""
     current = obj
@@ -965,7 +1062,7 @@ def get_scanner_pulse_frequency_items(self, context):
 def format_scanner_constraint_range(minimum, maximum, unit):
     if not (math.isfinite(minimum) and math.isfinite(maximum)):
         return ""
-    return f"Supported: {minimum:g}–{maximum:g} {unit}"
+    return f"      *Supported: {minimum:g}-{maximum:g} {unit}"
 
 
 def validate_scene_xml(xml_path):
@@ -1007,9 +1104,9 @@ def optics_uses_fixed_cone(optics_type):
 
 
 def get_fixed_cone_half_angle(scene, scanner_key=None):
-    """Return the scanner XML half-angle for fixed cone-like deflectors."""
+    """Return the largest preview half-angle for a fixed FOV scanner."""
     scanner_key = scanner_key or scene.scannerStgs_name
-    effective_half_angles = LIVOX_FOV_HALF_ANGLES.get(scanner_key)
+    effective_half_angles = FIXED_FOV_HALF_ANGLES.get(scanner_key)
     if effective_half_angles is not None:
         return max(effective_half_angles)
 
@@ -1036,9 +1133,9 @@ def get_fixed_cone_half_angle(scene, scanner_key=None):
 
 
 def get_fixed_cone_half_angles(scene, scanner_key=None):
-    """Return horizontal and vertical half-angles for a fixed FOV preview."""
+    """Return half-angles along scanner-local X and Z for a fixed FOV preview."""
     scanner_key = scanner_key or scene.scannerStgs_name
-    effective_half_angles = LIVOX_FOV_HALF_ANGLES.get(scanner_key)
+    effective_half_angles = FIXED_FOV_HALF_ANGLES.get(scanner_key)
     if effective_half_angles is not None:
         return effective_half_angles
 
@@ -1063,6 +1160,15 @@ def platform_mode_for_fov_preview(scene, platform_obj=None):
 
 def platform_uses_conic_fov_preview(scene, platform_obj=None):
     return platform_mode_for_fov_preview(scene, platform_obj) in {"ALS", "ULS"}
+
+
+def scanner_uses_fan_fov_preview(scene, platform_obj=None, scanner_key=None):
+    scanner_key = scanner_key or scene.scannerStgs_name
+    return (
+        platform_mode_for_fov_preview(scene, platform_obj) in {"ALS", "ULS"}
+        and get_scanner_optics_type(scene, scanner_key) in {"rotating", "oscillating"}
+        and not scanner_has_fixed_vertical_channels(scene.helios_root, scanner_key)
+    )
 
 
 def get_scanner_xml_scan_half_angle(scene, scanner_key=None):
@@ -1097,6 +1203,9 @@ def get_conic_fov_half_angle(scene, platform_obj=None, scanner_key=None):
     fixed_cone_half_angle = get_fixed_cone_half_angle(scene, scanner_key)
     if fixed_cone_half_angle is not None:
         return fixed_cone_half_angle
+
+    if scanner_uses_fan_fov_preview(scene, platform_obj, scanner_key):
+        return None
 
     if platform_uses_conic_fov_preview(scene, platform_obj):
         return get_scene_cone_half_angle(scene, scanner_key)
@@ -1402,7 +1511,7 @@ def scanner_direction_from_angles(
 ):
     """Convert HELIOS horizontal and vertical angle conventions to a vector."""
     horizontal_rad = math.radians(horizontal_deg)
-    vertical_rad = math.radians(max(-90.0, min(90.0, vertical_deg)))
+    vertical_rad = math.radians(vertical_deg)
 
     head_rotation = Matrix.Rotation(horizontal_rad, 3, Vector((0.0, 0.0, 1.0)))
     vertical_rotation = Matrix.Rotation(vertical_rad, 3, Vector((1.0, 0.0, 0.0)))
@@ -1497,6 +1606,26 @@ def build_scanner_fov_mesh_data(
     platform_obj=None,
 ):
     """Create vertices, edges, and faces for the current scanner FOV preview."""
+    if scanner_uses_fan_fov_preview(scene, platform_obj, scanner_key):
+        distance = max(0.1, scene.scannerFov_preview_range)
+        minimum = scene.scannerStgs_min_vertical_angle
+        maximum = scene.scannerStgs_max_vertical_angle
+        segment_count = max(1, min(72, int(abs(maximum - minimum) / 5.0) + 1))
+        vertices = [tuple(origin)]
+        for index in range(segment_count + 1):
+            angle = minimum + (maximum - minimum) * index / segment_count
+            vertices.append(tuple(origin + scanner_direction_from_angles(
+                scene.scannerStgs_rotation_start_angle,
+                angle,
+                distance,
+                orientation_matrix,
+                beam_origin_matrix,
+            )))
+        edges = [(0, 1), (0, len(vertices) - 1)]
+        edges.extend((index, index + 1) for index in range(1, len(vertices) - 1))
+        faces = [(0, index, index + 1) for index in range(1, len(vertices) - 1)]
+        return vertices, edges, faces
+
     fixed_cone_half_angles = get_fixed_cone_half_angles(scene, scanner_key)
     conic_fov_half_angle = (
         fixed_cone_half_angles
@@ -1610,26 +1739,42 @@ def build_scanner_fov_mesh_data(
     return vertices, edges, faces
 
 
+def scanner_fov_preview_platform(context):
+    """Use the selected platform, retaining the preview's owner on deselection."""
+    from . import active_platform_object_for_ui_sync
+
+    platform_obj = active_platform_object_for_ui_sync(context)
+    if platform_obj is not None:
+        return platform_obj
+    for preview in context.scene.objects:
+        if is_scanner_fov_preview_object(preview):
+            owner_name = (preview.parent.name if preview.parent is not None
+                          else preview.get(SCANNER_FOV_PREVIEW_PLATFORM_PROP, ""))
+            platform_obj = context.scene.objects.get(owner_name)
+            if platform_obj is not None:
+                return platform_obj
+    return None
+
+
 def refresh_scanner_fov_previews(context):
-    """Rebuild scanner FOV previews for visible platform objects."""
+    """Rebuild only the chosen platform's FOV, even after deselection."""
     global _SCANNER_FOV_MOUNT_SIGNATURE
 
     scene = context.scene
-    clear_scanner_fov_previews()
 
     if not getattr(scene, "scannerFov_preview_enabled", False):
+        clear_scanner_fov_previews()
         return 0
 
-    material = get_scanner_fov_preview_material()
-    platform_objects = []
-    for obj in context.view_layer.objects:
-        try:
-            if obj.visible_get() and "platform_" in obj.name.lower():
-                platform_objects.append(obj)
-        except AttributeError:
-            pass
+    previews = [
+        obj for obj in scene.objects
+        if is_scanner_fov_preview_object(obj)
+    ]
+    platform_obj = scanner_fov_preview_platform(context)
+    view_layer = context.view_layer
+    visible = False
 
-    for platform_obj in platform_objects:
+    if platform_obj is not None:
         ensure_scanner_mount(context, platform_obj)
         scanner_key = platform_obj.get("scannerStgs_name", scene.scannerStgs_name)
         origin, orientation_matrix, beam_origin_matrix = get_platform_scanner_preview_transform(
@@ -1645,45 +1790,59 @@ def refresh_scanner_fov_previews(context):
             scanner_key,
             platform_obj,
         )
-        mesh = bpy.data.meshes.new(f"scanner_fov_{platform_obj.name}_preview_mesh")
+        preview = next((obj for obj in previews if obj.parent == platform_obj or (
+            obj.parent is None and obj.get(SCANNER_FOV_PREVIEW_PLATFORM_PROP) == platform_obj.name
+        )), None)
+        if preview is None:
+            mesh = bpy.data.meshes.new(f"scanner_fov_{platform_obj.name}_preview_mesh")
+            preview = bpy.data.objects.new(f"Scanner_FOV_{platform_obj.name}", mesh)
+            mesh.materials.append(get_scanner_fov_preview_material())
+            preview[SCANNER_FOV_PREVIEW_PROP] = True
+            scene.collection.objects.link(preview)
+        else:
+            previews.remove(preview)
+            mesh = preview.data
+            mesh.clear_geometry()
+
+        preview.parent = platform_obj
+        preview[SCANNER_FOV_PREVIEW_PLATFORM_PROP] = platform_obj.name
         mesh.from_pydata(vertices, edges, faces)
+        mesh.transform(platform_obj.matrix_world.inverted_safe())
         mesh.update()
 
-        preview = bpy.data.objects.new(f"Scanner_FOV_{platform_obj.name}", mesh)
-        preview.data.materials.append(material)
         preview.show_wire = True
         preview.show_in_front = True
         preview.hide_render = True
-        preview[SCANNER_FOV_PREVIEW_PROP] = True
-        preview[SCANNER_FOV_PREVIEW_PLATFORM_PROP] = platform_obj.name
-        context.scene.collection.objects.link(preview)
-        preview.select_set(False)
+        preview.hide_select = True
+        visible = platform_obj.visible_get(view_layer=view_layer)
+        if preview.name in view_layer.objects:
+            # Hiding an object with the Outliner eye does not hide its children.
+            preview.hide_set(not visible, view_layer=view_layer)
+            preview.select_set(False, view_layer=view_layer)
+
+    for preview in previews:
+        mesh = preview.data
+        bpy.data.objects.remove(preview, do_unlink=True)
+        if mesh.users == 0:
+            bpy.data.meshes.remove(mesh)
 
     _SCANNER_FOV_MOUNT_SIGNATURE = scanner_fov_mount_signature(context)
-    return len(platform_objects)
+    return int(visible)
 
 
 def scanner_fov_mount_signature(context):
-    signature = []
-    for platform_obj in context.view_layer.objects:
-        try:
-            if not platform_obj.visible_get():
-                continue
-        except AttributeError:
-            continue
-        if not platform_obj.name.lower().startswith("platform_"):
-            continue
+    platform_obj = scanner_fov_preview_platform(context)
+    if platform_obj is None:
+        return ()
 
-        mount_obj = find_scanner_mount(platform_obj)
-        if mount_obj is None:
-            continue
-        matrix_values = tuple(
-            round(float(value), 7)
-            for row in mount_obj.matrix_world
-            for value in row
-        )
-        signature.append((platform_obj.name, mount_obj.name, matrix_values))
-    return tuple(signature)
+    mount_obj = find_scanner_mount(platform_obj)
+    matrix = mount_obj.matrix_world if mount_obj is not None else platform_obj.matrix_world
+    matrix_values = tuple(
+        round(float(value), 7)
+        for row in matrix
+        for value in row
+    )
+    return (platform_obj.name, platform_obj.visible_get(view_layer=context.view_layer), matrix_values)
 
 
 def refresh_scanner_fov_preview_if_mount_changed(context):
@@ -2548,14 +2707,14 @@ def get_object_animation_frame_range(obj):
     return None
 
 
-def sample_platform_animation_trajectory(scene, platform_obj):
+def sample_platform_animation_trajectory(scene, platform_obj, frame_range=None):
     """Sample a platform object's evaluated animation once per Blender frame."""
     fps_base = scene.render.fps_base or 1.0
     fps = scene.render.fps / fps_base
     if fps <= 0:
         fps = 24.0
 
-    frame_range = get_object_animation_frame_range(platform_obj)
+    frame_range = frame_range or get_object_animation_frame_range(platform_obj)
     if frame_range is None:
         frame_range = (float(scene.frame_start), float(scene.frame_end))
 
@@ -2577,6 +2736,7 @@ def sample_platform_animation_trajectory(scene, platform_obj):
     original_frame = scene.frame_current
     original_subframe = getattr(scene, "frame_subframe", 0.0)
     depsgraph = bpy.context.evaluated_depsgraph_get()
+    previous_rotation = None
 
     try:
         for index, frame in enumerate(sample_frames):
@@ -2587,7 +2747,12 @@ def sample_platform_animation_trajectory(scene, platform_obj):
             evaluated_obj = platform_obj.evaluated_get(depsgraph)
             matrix_world = evaluated_obj.matrix_world.copy()
             location = matrix_world.to_translation()
-            rotation = matrix_world.to_euler('XYZ')
+            rotation = (
+                matrix_world.to_euler('XYZ', previous_rotation)
+                if previous_rotation is not None
+                else matrix_world.to_euler('XYZ')
+            )
+            previous_rotation = rotation.copy()
             
             trajectory_data[index]["t"] = time_seconds
             trajectory_data[index]["roll"] = math.degrees(rotation.x)
@@ -2607,12 +2772,14 @@ def export_platform_animation_trajectory(
     scene,
     platform_obj,
     trajectory_file,
+    frame_range=None,
 ):
     """Write a frame-by-frame platform animation trajectory in HELIOS .trj format."""
     os.makedirs(os.path.dirname(trajectory_file), exist_ok=True)
     trajectory_data = sample_platform_animation_trajectory(
         scene,
         platform_obj,
+        frame_range=frame_range,
     )
     write_trajectory(trajectory_file, trajectory_data)
     return len(trajectory_data)
