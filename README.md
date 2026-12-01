@@ -18,10 +18,10 @@ In a compact Blender add-on, create your own scene and run the survey directly i
 1. Download the add-on file from the [last release](https://github.com/3dgeo-heidelberg/heliosbuilder/releases) (`heliosbuilder.zip`)
 2. Launch Blender 5.0-5.3 normally
 3. Drag and drop the add-on in Blender and click "OK"
-4. Press `n` in the 3D Viewport, open the **heliosbuilder** tab, and click **Set up heliosbuilder** if prompted
+4. Press `n` in the 3D Viewport, open the **heliosbuilder** tab, and click **Set up heliosbuilder**
 5. Once setup finishes, restart Blender
 
-Setup downloads HELIOS++ once and requires **Allow Online Access** in Blender. After setup, launch Blender normally to use the add-on.
+The setup downloads HELIOS++ once and requires **Allow Online Access** in Blender. If you encounter this issue, Edit > Preferences... > Get Extensions > Allow Online Access.
 
 
 ## 👥 UI Overview
