@@ -65,7 +65,7 @@ def install_helios(*, repair=False):
     version = python_version()
     build = WHEEL_BUILDS.get((sys.platform, version))
     if build is None or platform.machine().lower() not in {"x86_64", "amd64"}:
-        raise RuntimeError("HELIOS++ setup supports Blender 5.0–5.2 on Linux and Windows x64.")
+        raise RuntimeError("HELIOS++ setup supports Blender 5.0-5.3 on Linux and Windows x64.")
 
     env_dir, _packages, venv_python = runtime_paths()
     python = bundled_python()
