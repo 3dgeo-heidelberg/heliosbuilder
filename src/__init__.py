@@ -4,6 +4,11 @@ from bpy.app.handlers import persistent
 from bpy.props import StringProperty, EnumProperty, IntProperty, FloatProperty, CollectionProperty, BoolProperty, PointerProperty
 from bpy.utils import register_class, unregister_class
 
+from .helios_runtime import activate_runtime
+from .setup_ui import HELIOS_OT_setup_dependencies
+
+activate_runtime()
+
 from .operators import *
 from .utils import *
 from .ui import *
@@ -545,6 +550,7 @@ def addon_classes():
     return (
         WaypointItem,
         HELIOSAddonPreferences,
+        HELIOS_OT_setup_dependencies,
         ImportHeliosRootFolder,
         OpenHeliosOutputFolderOperator,
         ClearHeliosLivePreviewOperator,

@@ -89,30 +89,8 @@ def absolute_blender_path(path, fallback=""):
 def external_app_environment():
     """Return an environment without Blender's active Python installation."""
     environment = os.environ.copy()
-    conda_prefixes = [environment.get("CONDA_PREFIX")]
-    conda_executable = environment.get("CONDA_EXE")
-    if conda_executable:
-        conda_prefixes.append(os.path.dirname(os.path.dirname(conda_executable)))
-    conda_prefixes = [
-        os.path.abspath(prefix)
-        for prefix in conda_prefixes
-        if prefix
-    ]
-
-    path_entries = environment.get("PATH", "").split(os.pathsep)
-    environment["PATH"] = os.pathsep.join(
-        entry
-        for entry in path_entries
-        if entry and not any(
-            os.path.abspath(entry).startswith(prefix + os.sep)
-            for prefix in conda_prefixes
-        )
-    )
-
     for key in tuple(environment):
-        if key.startswith(("CONDA_", "PYTHON")) or key in {
-            "_CE_CONDA",
-            "_CE_M",
+        if key.startswith("PYTHON") or key in {
             "LD_LIBRARY_PATH",
             "QT_PLUGIN_PATH",
             "QML2_IMPORT_PATH",
@@ -2636,8 +2614,8 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
         try:
             with open(scene.script_path, 'w', encoding='utf-8') as script_file:
                 script_file.write("#################################################\n")
-                script_file.write("####  Auto-generated HELIOS++ survey script  ####\n")
-                script_file.write("####  from the HELIOS++ for Blender add-on   ####\n")
+                script_file.write("####        HELIOS++ script generated        ####\n")
+                script_file.write("####             by heliosbuilder            ####\n")
                 script_file.write("####           {}           ####\n".format(now))
                 script_file.write("#################################################\n\n")
 
