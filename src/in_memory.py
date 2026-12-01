@@ -533,8 +533,10 @@ def run_survey(
     try:
         result_dir = Path(
             survey.run(
-                format=helios.OutputFormat[snapshot.output_format],
-                output_dir=output_dir,
+                output_settings=helios.OutputSettings(
+                    format=helios.OutputFormat[snapshot.output_format],
+                    output_dir=output_dir,
+                ),
                 verbosity=helios.LogVerbosity[snapshot.verbosity],
                 progressbar=helios.ProgressBarStrategy.NONE,
                 log_file=False,

@@ -51,7 +51,8 @@ class HELIOS_OT_setup_dependencies(bpy.types.Operator):
         if _process is not None or _installed_this_session:
             return {'CANCELLED'}
         if not bpy.app.online_access:
-            self.report({'WARNING'}, "Enable Allow Online Access in Blender Preferences first.")
+            self.report({'WARNING'}, "Enable Allow Online Access in Blender Preferences first.\n" \
+            "Edit > Preferences > Get Extensions > Allow Online Access")
             return {'CANCELLED'}
 
         try:

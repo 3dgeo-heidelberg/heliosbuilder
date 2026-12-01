@@ -89,10 +89,12 @@ def install_helios(*, repair=False):
         if reinstall:
             command.append("--force-reinstall")
         subprocess.run([*command, str(wheel)], check=True)
-    subprocess.run(
-        [str(venv_python), "-I", "-c", "import helios, _helios, laspy, lazrs"],
-        check=True,
-    )
+        # This wheel creates its default "output" directory at import time.
+        subprocess.run(
+            [str(venv_python), "-I", "-c", "import helios, _helios, laspy, lazrs"],
+            cwd=temp_dir,
+            check=True,
+        )
     ready.touch()
 
 
