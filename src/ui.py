@@ -4,13 +4,14 @@ import sys
 import time
 from .operators import *
 from .utils import *
+from .setup_ui import draw_setup
 
 
 def require_scene_properties(layout, scene, *property_names):
     missing = [name for name in property_names if not hasattr(scene, name)]
     if not missing:
         return True
-    layout.label(text="HELIOS++ registration incomplete", icon='ERROR')
+    layout.label(text="heliosbuilder registration incomplete", icon='ERROR')
     layout.label(text="Disable and re-enable the extension")
     return False
 
@@ -69,21 +70,24 @@ def draw_scanner_mount_orientation(layout, context):
 
 class HELIOSPanel(bpy.types.Panel):
     """
-    HELIOS++ Add-On UI Panel.
+    heliosbuilder Add-On UI Panel.
 
     This panel provides the user interface in the 3D Viewport Sidebar for
     selecting the survey output directory, importing scenes, and importing
     and animating trajectories.
     """
-    bl_label = "HELIOS++"
+    bl_label = "heliosbuilder"
     bl_idname = "VIEW3D_PT_HELIOS"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = "HELIOS++"
+    bl_category = "heliosbuilder"
 
     def draw(self, context):
         layout = self.layout
         layout.scale_x = 1
+        if HELIOS_IMPORT_ERROR:
+            draw_setup(layout, HELIOS_IMPORT_ERROR)
+            return
         scene = context.scene
 
         if not require_scene_properties(layout, scene, "helios_root"):
@@ -93,7 +97,13 @@ class HELIOSPanel(bpy.types.Panel):
         layout.prop(scene, "helios_root", text="")
         # layout.operator(ImportHeliosRootFolder.bl_idname, text="Select folder", icon='FILE_FOLDER')
 
-class HELIOS_Scene_SubPanel(bpy.types.Panel):
+class HELIOSRuntimePanel:
+    @classmethod
+    def poll(cls, _context):
+        return not HELIOS_IMPORT_ERROR
+
+
+class HELIOS_Scene_SubPanel(HELIOSRuntimePanel, bpy.types.Panel):
     bl_label = "Import scene and survey (optional)"  # This text appears next to the arrow
     bl_idname = "VIEW3D_PT_HELIOS_Scene"
     bl_parent_id = "VIEW3D_PT_HELIOS"    # This creates the arrow link
@@ -113,7 +123,7 @@ class HELIOS_Scene_SubPanel(bpy.types.Panel):
         row.separator(factor=1.0)
 
 
-class HELIOS_Scanner_SubPanel(bpy.types.Panel):
+class HELIOS_Scanner_SubPanel(HELIOSRuntimePanel, bpy.types.Panel):
     bl_label = "Scanner"  # This text appears next to the arrow
     bl_idname = "VIEW3D_PT_HELIOS_Scanner"
     bl_parent_id = "VIEW3D_PT_HELIOS"    # This creates the arrow link
@@ -217,7 +227,7 @@ class HELIOS_Scanner_SubPanel(bpy.types.Panel):
         # row.operator(ClearScannerFOVPreviewOperator.bl_idname, text="", icon='TRASH')
 
 
-class HELIOS_Platform_SubPanel(bpy.types.Panel):
+class HELIOS_Platform_SubPanel(HELIOSRuntimePanel, bpy.types.Panel):
     bl_label = "Platform Configuration"  # This text appears next to the arrow
     bl_idname = "VIEW3D_PT_HELIOS_Platform"
     bl_parent_id = "VIEW3D_PT_HELIOS"    # This creates the arrow link
@@ -311,7 +321,7 @@ class HELIOS_Platform_SubPanel(bpy.types.Panel):
             )
             op_curve.source = "CURVE"
 
-class HELIOS_Material_SubPanel(bpy.types.Panel):
+class HELIOS_Material_SubPanel(HELIOSRuntimePanel, bpy.types.Panel):
     bl_label = "Advanced Material Properties"
     bl_idname = "VIEW3D_PT_HELIOS_Material"
     bl_parent_id = "VIEW3D_PT_HELIOS"
@@ -381,7 +391,7 @@ class HELIOS_Material_SubPanel(bpy.types.Panel):
         material_box.label(text="Used unless object-level values are enabled.")
         self.draw_helios_material_properties(material_box, material)
 
-class HELIOS_Survey_SubPanel(bpy.types.Panel):
+class HELIOS_Survey_SubPanel(HELIOSRuntimePanel, bpy.types.Panel):
     bl_label = "Output Configuration"  # This text appears next to the arrow
     bl_idname = "VIEW3D_PT_HELIOS_Survey"
     bl_parent_id = "VIEW3D_PT_HELIOS"    # This creates the arrow link
@@ -434,7 +444,7 @@ class HELIOS_Survey_SubPanel(bpy.types.Panel):
             max_nb_of_pts.prop(scene, "helios_live_max_points", text="Max number of preview points")
 
 
-class HELIOS_Scanner_Advanced_SubPanel(bpy.types.Panel):
+class HELIOS_Scanner_Advanced_SubPanel(HELIOSRuntimePanel, bpy.types.Panel):
     bl_label = "Advanced Scanner Settings"
     bl_idname = "VIEW3D_PT_HELIOS_Scanner_Advanced"
     bl_parent_id = "VIEW3D_PT_HELIOS"
@@ -546,7 +556,7 @@ class HELIOS_Scanner_Advanced_SubPanel(bpy.types.Panel):
         left_side.prop(scene, "scannerStgs_beam_divergence_angle", text="Beam Divergence")
         row_split.label(text="rad")
 
-class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
+class HELIOS_ExportScript_SubPanel(HELIOSRuntimePanel, bpy.types.Panel):
     bl_label = "Export script"
     bl_idname = "VIEW3D_PT_HELIOS_ExportScript"
     bl_parent_id = "VIEW3D_PT_HELIOS"
@@ -570,7 +580,7 @@ class HELIOS_ExportScript_SubPanel(bpy.types.Panel):
         else:
             elapsed_text = f"{elapsed:.1f} s"
 
-        layout.label(text="HELIOS++ Survey")
+        layout.label(text="Survey")
         col = layout.column()
         col.scale_y = 1.5
         row = col.row(align=True)

@@ -1,9 +1,9 @@
 schema_version = "1.0.0"
 
-id = "HeliosBuilder"
+id = "heliosbuilder"
 version = "0.0.1"
-name = "HELIOS++ for Blender"
-tagline = "Compose and run HELIOS++ laser-scanning surveys"
+name = "heliosbuilder"
+tagline = "Compose and run HELIOS++ laser scanning surveys"
 maintainer = "William Albert"
 type = "add-on"
 
@@ -15,7 +15,8 @@ license = [
 ]
 
 [permissions]
-files = "Read HELIOS assets and write exported surveys and results"
+files = "Install HELIOS++ and read assets and write surveys and results"
+network = "Download HELIOS++ and its dependencies during one-time setup"
 
 [build]
 paths_exclude_pattern = [

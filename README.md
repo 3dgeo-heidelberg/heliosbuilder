@@ -4,8 +4,6 @@
 
 In a compact Blender add-on, create your own scene and run the survey directly in Blender with a live preview. Also, generate survey scripts compatible with the [HELIOS++](https://github.com/3dgeo-heidelberg/helios) API.
 
-
-
 ## 🗂️ Compatibility & Requirements
 
 **OS:** 
@@ -15,117 +13,20 @@ In a compact Blender add-on, create your own scene and run the survey directly i
 **Blender versions:**
 ![Blender 5](https://img.shields.io/badge/Blender-5.0--5.2-orange?logo=blender&logoColor=white)
 
-![Conda](https://img.shields.io/badge/Conda-required-44A833?logo=anaconda&logoColor=white)
+## 💻 Installation (Windows and Linux)
 
+1. Download the add-on file from the [last release](https://github.com/3dgeo-heidelberg/heliosbuilder/releases) (`heliosbuilder.zip`)
+2. Launch Blender 5.0–5.2 normally
+3. Drag and drop the add-on in Blender and click "OK"
+4. Press `N` in the 3D Viewport, open the **heliosbuilder** tab, and click **Set up heliosbuilder** if prompted
+5. Once setup finishes, restart Blender
 
-## 💻 Installation
-
-1. Clone the repository
-
-   ```bash
-   git clone https://github.com/3dgeo-heidelberg/heliosbuilder.git
-   cd heliosbuilder
-   ```
-
-2. Set up the conda environment
-
-   The setup scripts download the matching HELIOS++ wheel from HeiBOX and install it automatically. An internet connection and `curl` are required.
-
-   <details>
-   <summary><strong>Linux</strong></summary>
-
-      Use the commands matching your Blender version:
-
-      * **Blender 5.0**
-
-      ```bash
-      src/wheels/environment_blender_5p0.sh
-      ```
-
-      * **Blender 5.1 or 5.2**
-
-      ```bash
-      src/wheels/environment_blender_5p1_5p2.sh
-      ```
-
-   </details>
-
-   <details>
-   <summary><strong>Windows</strong></summary>
-
-      Use the commands matching your Blender version:
-
-      * **Blender 5.0**
-
-      ```bash
-      src\wheels\environment_blender_5p0.bat
-      ```
-
-      * **Blender 5.1 or 5.2**
-
-      ```bash
-      src\wheels\environment_blender_5p1_5p2.bat
-      ```
-   </details>
-
-
-3. Launch Blender
-
-   Launch Blender through the provided script each time you use heliosbuilder to ensure access to HELIOS++ and its dependencies. Choose the launcher matching your operating system:
-
-   <details>
-   <summary><strong>Linux</strong></summary>
-
-   ```bash
-   ./launch_blender_linux.sh
-   ```
-   </details>
-
-   <details>
-   <summary><strong>Windows</strong></summary>
-
-   ```bash
-   launch_blender_windows.bat
-   ```
-
-   </details>
-
-
-   
-   > **Note**
-   > 
-   > If Blender is not detected automatically, provide the path to the Blender executable manually.
-   >
-   > <details>
-   > <summary><strong>Linux</strong></summary>
-   >
-   > ```bash
-   > ./launch_blender_linux.sh /path/to/blender-5.X/blender
-   > ```
-   >
-   > </details>
-   >
-   > <details>
-   > <summary><strong>Windows</strong></summary>
-   >
-   > ```bash
-   > launch_blender_windows.bat "D:\path\to\Blender\blender.exe"
-   > ```
-   >
-   > </details>
-
-
-4. Install the add-on
-
-   * Download the last release of the addon (`heliosbuilder.zip`)
-   * Drag & drop the addon `.zip` file into Blender
-   * The panel appears in the **3D Viewport Sidebar** under the name **HELIOS++**
-   * Press `n` in the Blender 3D Viewport to toggle the sidebar
+Setup downloads HELIOS++ once and requires **Allow Online Access** in Blender. After setup, launch Blender normally to use the add-on.
 
 
 ## 👥 UI Overview
 
-The **HELIOS++** panel is available in the 3D Viewport sidebar. It is organized into a few main sections:
+The **heliosbuilder** panel is available in the 3D Viewport sidebar. It is organized into a few main sections:
 
 - **Scene and Survey Import**: optionally import a HELIOS++ scene or an exported survey script.
 - **Platform Configuration**: add a stationary platform or create a moving platform’s trajectory from waypoints or a Blender curve.
@@ -138,7 +39,7 @@ The **HELIOS++** panel is available in the 3D Viewport sidebar. It is organized 
 ## ⌨ Usage
 
 1. Create or import the desired scene.
-2. Choose the output directory at the top of the **HELIOS++** panel.
+2. Choose the output directory at the top of the **heliosbuilder** panel.
 3. Configure and add a platform. Add a trajectory when using a moving platform.
 4. Select the platform, then choose a scanner profile and adjust its settings if needed.
 5. Select the scene mesh objects that should be included in the survey.

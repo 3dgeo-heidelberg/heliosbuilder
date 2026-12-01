@@ -6,10 +6,10 @@ import json
 import csv
 import numpy as np
 import re
-import shutil
 import subprocess
 from importlib import resources
 from mathutils import Matrix, Vector
+from .helios_runtime import runtime_installed, runtime_paths
 
 try:
     from helios.platforms import PLATFORM_REGISTRY
@@ -2196,118 +2196,6 @@ def get_python_executable_from_env_dir(env_dir):
     return None
 
 
-def infer_conda_root(path):
-    """Infer the conda installation root from an executable or directory path."""
-    current = os.path.normpath(path)
-    if os.path.isfile(current):
-        current = os.path.dirname(current)
-
-    tail = os.path.basename(current).lower()
-    parent_tail = os.path.basename(os.path.dirname(current)).lower()
-
-    if tail in {"scripts", "condabin", "bin"}:
-        if tail == "bin" and parent_tail == "library":
-            return os.path.dirname(os.path.dirname(current))
-        return os.path.dirname(current)
-
-    return current
-
-
-def get_conda_roots():
-    """Return likely conda installation roots on the current machine."""
-    home_dir = os.path.expanduser("~")
-    roots = []
-    seen = set()
-    candidates = [
-        os.environ.get("CONDA_PREFIX"),
-        os.environ.get("CONDA_EXE"),
-        os.environ.get("MAMBA_ROOT_PREFIX"),
-        os.environ.get("MAMBA_EXE"),
-        os.path.join(home_dir, "miniconda3"),
-        os.path.join(home_dir, "anaconda3"),
-        os.path.join(home_dir, "mambaforge"),
-        os.path.join(home_dir, "miniforge3"),
-        os.path.join("C:\\", "ProgramData", "miniconda3"),
-        os.path.join("C:\\", "ProgramData", "anaconda3"),
-    ]
-
-    for candidate in candidates:
-        if not candidate:
-            continue
-
-        root = infer_conda_root(candidate)
-        if not os.path.isdir(root):
-            continue
-
-        normalized = os.path.normcase(os.path.normpath(root))
-        if normalized in seen:
-            continue
-
-        seen.add(normalized)
-        roots.append(root)
-
-    return roots
-
-
-def get_conda_executable_candidates(manager):
-    """Return concrete conda or mamba executables instead of relying on PATH."""
-    executable_name = "conda.exe" if manager == "conda" else "mamba.exe"
-    script_name = "conda.bat" if manager == "conda" else "mamba.bat"
-    candidates = []
-    seen = set()
-
-    explicit = os.environ.get("CONDA_EXE" if manager == "conda" else "MAMBA_EXE")
-    if explicit:
-        candidates.append(explicit)
-
-    discovered = shutil.which(manager)
-    if discovered:
-        candidates.append(discovered)
-
-    for root in get_conda_roots():
-        candidates.extend(
-            [
-                os.path.join(root, "Scripts", executable_name),
-                os.path.join(root, "condabin", script_name),
-                os.path.join(root, "Library", "bin", script_name),
-            ]
-        )
-
-    resolved_candidates = []
-    for candidate in candidates:
-        if not candidate or not os.path.isfile(candidate):
-            continue
-
-        normalized = os.path.normcase(os.path.normpath(candidate))
-        if normalized in seen:
-            continue
-
-        seen.add(normalized)
-        resolved_candidates.append(candidate)
-
-    return resolved_candidates
-
-
-def get_conda_env_python(env_name):
-    """Return the Python executable for a named conda environment if it exists."""
-    if not env_name:
-        return None
-
-    if os.path.isdir(env_name):
-        return get_python_executable_from_env_dir(env_name)
-
-    for root in get_conda_roots():
-        if env_name.lower() == "base":
-            python_exe = get_python_executable_from_env_dir(root)
-        else:
-            python_exe = get_python_executable_from_env_dir(os.path.join(root, "envs", env_name))
-
-        if python_exe:
-            return python_exe
-
-    return None
-
-
 def get_optional_scene_string(scene, attribute_name):
     """Return a stripped scene string property when it exists."""
     value = getattr(scene, attribute_name, "")
@@ -2325,7 +2213,6 @@ def get_python_command_candidates(scene):
     """
     env_name = get_optional_scene_string(scene, "env_name")
     env_manager = get_optional_scene_string(scene, "env_manager").lower()
-    target_env_name = env_name or "helios-dev"
     candidates = []
     seen = set()
 
@@ -2351,14 +2238,10 @@ def get_python_command_candidates(scene):
         if python_exe:
             add_candidate([python_exe])
 
-    conda_python = get_conda_env_python(target_env_name)
-    if conda_python:
-        add_candidate([conda_python])
-
-    managers_to_try = [env_manager] if env_manager in {"conda", "mamba"} else ["conda", "mamba"]
-    for manager in managers_to_try:
-        for executable in get_conda_executable_candidates(manager):
-            add_candidate([executable, "run", "-n", target_env_name, "python"])
+    if runtime_installed():
+        managed_python = runtime_paths()[2]
+        if managed_python.is_file():
+            add_candidate([str(managed_python)])
 
     add_candidate(["python"])
     return candidates
