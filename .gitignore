@@ -220,9 +220,5 @@ output/
 # misc
 cmd.txt
 
-# Generated GitHub release assets
-/addon/heliosbuilder_linux.sh
-/addon/heliosbuilder_windows.bat
-
 # temp
 docs/
