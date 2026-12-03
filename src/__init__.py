@@ -557,6 +557,7 @@ def addon_classes():
         ImportSceneOperator,
         ImportFromScript,
         ImportPlatformOperator,
+        SetTripodPositionByClickOperator,
         ScannerSettingsToPlatformOperator,
         SetRotationAnglesFromSelectionOperator,
         ResetScannerMountOperator,

@@ -19,6 +19,7 @@ from decimal import Decimal
 from tempfile import TemporaryDirectory
 from bpy.props import StringProperty
 from bpy_extras.io_utils import ImportHelper
+from bpy_extras.view3d_utils import region_2d_to_origin_3d, region_2d_to_vector_3d
 from gpu_extras.batch import batch_for_shader
 
 from . import utils as helios_utils
@@ -2303,6 +2304,86 @@ class UpdateScannerFOVPreviewOperator(bpy.types.Operator):
         else:
             self.report({'INFO'}, f"Scanner FOV preview updated for {preview_count} platform(s).")
         return {'FINISHED'}
+
+
+class SetTripodPositionByClickOperator(bpy.types.Operator):
+    bl_idname = "wm.set_tripod_position_by_click"
+    bl_label = "Set position by clicking"
+    bl_description = "Click in the scene to move the selected tripod or add a new one"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return (
+            context.area is not None
+            and context.area.type == 'VIEW_3D'
+            and context.mode == 'OBJECT'
+            and getattr(context.scene, "helios_platform_type", None) == "tripod"
+        )
+
+    def invoke(self, context, _event):
+        context.window.cursor_modal_set('CROSSHAIR')
+        context.window_manager.modal_handler_add(self)
+        return {'RUNNING_MODAL'}
+
+    def cancel(self, context):
+        if context.window is not None:
+            context.window.cursor_modal_restore()
+
+    def modal(self, context, event):
+        area = context.area
+        if event.type == 'ESC' or area is None or area.type != 'VIEW_3D':
+            self.cancel(context)
+            return {'CANCELLED'}
+        if event.type != 'LEFTMOUSE' or event.value != 'PRESS':
+            return {'PASS_THROUGH'}
+
+        region = None
+        for candidate in area.regions:
+            if not (candidate.x <= event.mouse_x < candidate.x + candidate.width
+                    and candidate.y <= event.mouse_y < candidate.y + candidate.height):
+                continue
+            if candidate.type in {'UI', 'TOOLS', 'HEADER', 'TOOL_HEADER'}:
+                self.cancel(context)
+                return {'CANCELLED'}
+            if candidate.type == 'WINDOW':
+                region = candidate
+        if region is None:
+            return {'PASS_THROUGH'}
+
+        with context.temp_override(region=region):
+            view = context.region_data
+            if view is None:
+                return {'PASS_THROUGH'}
+            coords = event.mouse_x - region.x, event.mouse_y - region.y
+            origin = region_2d_to_origin_3d(region, view, coords)
+            direction = region_2d_to_vector_3d(region, view, coords)
+            scene = context.scene
+            hit, location, _, _, obj, _ = scene.ray_cast(
+                context.evaluated_depsgraph_get(), origin, direction,
+            )
+            if (
+                not hit
+                or not obj.visible_get(view_layer=context.view_layer, viewport=context.space_data)
+                or helios_utils.platform_object_from_object(obj)
+                or helios_utils.is_scanner_mount_object(obj)
+                or helios_utils.is_scanner_fov_preview_object(obj)
+            ):
+                context.window_manager.popup_menu(
+                    lambda menu, _: menu.layout.label(
+                        text="Click an object from the scene to place the tripod. ESC to cancel.", icon='INFO',
+                    ),
+                )
+                return {'RUNNING_MODAL'}
+
+            from . import active_platform_object_for_ui_sync, platform_type_from_platform_object
+
+            platform = active_platform_object_for_ui_sync(context)
+            scene.tripod_x, scene.tripod_y, scene.tripod_z = location
+            self.cancel(context)
+            if platform_type_from_platform_object(platform) == "tripod":
+                return {'FINISHED'}
+            return bpy.ops.import_anim.heliosplatform('EXEC_DEFAULT', source="STATIC")
 
 
 class ClearScannerFOVPreviewOperator(bpy.types.Operator):

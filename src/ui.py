@@ -269,6 +269,8 @@ class HELIOS_Platform_SubPanel(HELIOSRuntimePanel, bpy.types.Panel):
             row.prop(scene, "tripod_y", text="Y")
             row.prop(scene, "tripod_z", text="Z")
 
+            layout.operator(SetTripodPositionByClickOperator.bl_idname)
+
             # Just a button to execute the tripod positioning without file import
             row = layout.row(align=True)
             row.scale_y = 1.2
