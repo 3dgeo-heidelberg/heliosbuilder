@@ -863,11 +863,6 @@ def infer_helios_root(script_path, scene_part_paths):
     return ""
 
 
-def platform_mode_from_name(platform_name):
-    """Return the add-on platform mode for a HELIOS platform key."""
-    return helios_utils.get_platform_mode(platform_name)
-
-
 def safe_set_enum_property(owner, property_name, value):
     """Set an enum property, ignoring unavailable values."""
     if not value:
@@ -1643,7 +1638,10 @@ class ImportFromScript(PlatformImportHelpers, bpy.types.Operator, ImportHelper):
 
             scene.script_path = self.filepath
             platform_name = script_data.get("platform_name")
-            platform_mode = script_data.get("platform_mode") or platform_mode_from_name(platform_name)
+            platform_mode = script_data.get("platform_mode") or helios_utils.get_platform_scanner_mode(
+                platform_name, script_data.get("scanner_name") or scene.scannerStgs_name,
+            )
+            platform_name = helios_utils.linearpath_platform_choice(platform_name, platform_mode)
             scene.platform_mode = platform_mode
             if platform_mode != "TLS" and script_data.get("platform_speed") is not None:
                 scene.platform_speed = float(script_data["platform_speed"])
@@ -2429,6 +2427,7 @@ class ScannerSettingsToPlatformOperator(bpy.types.Operator):
                 platform_type = "tripod"
             if not platform_type:
                 platform_type = scene.helios_platform_type
+            platform_type = helios_utils.linearpath_platform_choice(platform_type, obj.get("platform_mode"))
             platform_mode = helios_utils.get_platform_scanner_mode(
                 platform_type,
                 scene.scannerStgs_name,
@@ -2818,7 +2817,7 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                 configure_dynamic_leg(validation_legs[0], scene)
             helios_memory.validate_survey_configuration(
                 types_of_scanners_to_import[0],
-                types_of_platforms_to_import[0],
+                helios_utils.platform_registry_key(types_of_platforms_to_import[0]),
                 validation_legs,
                 scanner_mount=scanner_mount,
             )
@@ -3517,7 +3516,7 @@ class RunHeliosDirectOperator(bpy.types.Operator):
                 configure_dynamic_leg(legs[0], context.scene)
             helios_memory.validate_survey_configuration(
                 next(iter(scanner_names)),
-                next(iter(platform_names)),
+                helios_utils.platform_registry_key(next(iter(platform_names))),
                 legs,
                 scanner_mount=scanner_mount,
                 trajectory=trajectory,
@@ -3550,7 +3549,7 @@ class RunHeliosDirectOperator(bpy.types.Operator):
         max_preview_points = max(1, int(context.scene.helios_live_max_points))
         snapshot = helios_memory.SurveySnapshot(
             scanner_name=next(iter(scanner_names)),
-            platform_name=next(iter(platform_names)),
+            platform_name=helios_utils.platform_registry_key(next(iter(platform_names))),
             meshes=meshes,
             legs=legs,
             output_dir=output_dir,
