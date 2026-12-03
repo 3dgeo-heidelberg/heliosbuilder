@@ -2326,13 +2326,21 @@ class ClearScannerFOVPreviewOperator(bpy.types.Operator):
         return {'FINISHED'}
 
 
-def selected_scene_meshes(context):
-    return [
-        obj for obj in context.selected_objects
-        if obj.type == 'MESH'
-        and "platform_" not in obj.name.lower()
-        and not obj.get("helios_placeholder")
-        and not helios_utils.is_scanner_fov_preview_object(obj)
+def survey_scene_meshes(context):
+    """Use selected scene meshes, or all visible ones if none are selected."""
+    def is_scene_mesh(obj):
+        return (
+            obj.type == 'MESH'
+            and "platform_" not in obj.name.lower()
+            and not obj.get("helios_placeholder")
+            and not helios_utils.is_scanner_mount_object(obj)
+            and not helios_utils.is_scanner_fov_preview_object(obj)
+        )
+
+    selected = [obj for obj in context.selected_objects if is_scene_mesh(obj)]
+    return selected or [
+        obj for obj in context.view_layer.objects
+        if is_scene_mesh(obj) and obj.visible_get()
     ]
 
 
@@ -2503,12 +2511,11 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
             )
             return {'CANCELLED'}
 
-        # Check if user selected objects for the scene
-        selected_objs = selected_scene_meshes(context)
+        selected_objs = survey_scene_meshes(context)
         if not selected_objs:
             self.report(
                 {'ERROR'},
-                "Select at least one scene mesh; platforms and previews are excluded.",
+                "No visible scene meshes found.",
             )
             return {'CANCELLED'}
         
@@ -3162,11 +3169,11 @@ class RunHeliosDirectOperator(bpy.types.Operator):
             )
             return {'CANCELLED'}
 
-        scene_objects = selected_scene_meshes(context)
+        scene_objects = survey_scene_meshes(context)
         if not scene_objects:
             self.report(
                 {'ERROR'},
-                "Select at least one scene mesh; platforms and previews are excluded.",
+                "No visible scene meshes found.",
             )
             return {'CANCELLED'}
 
