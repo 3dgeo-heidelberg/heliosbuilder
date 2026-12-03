@@ -53,6 +53,7 @@ HELIOS_SCRIPT_METADATA_END = "# HELIOS_BUILDER_METADATA_END"
 
 _PENDING_CURVE_TRAJECTORIES = set()
 _updating_curve_trajectories = False
+_trajectory_curve_picker = None
 
 _DIRECT_RUN_LOCK = threading.Lock()
 _DIRECT_RUN_THREAD = None
@@ -1752,6 +1753,49 @@ class ImportFromScript(PlatformImportHelpers, bpy.types.Operator, ImportHelper):
             if window is not None:
                 window.cursor_modal_restore()
             
+def viewport_region_at_click(area, event):
+    """Find the clicked viewport region, preferring controls over the scene behind them."""
+    region = None
+    for candidate in area.regions:
+        if not (candidate.x <= event.mouse_x < candidate.x + candidate.width
+                and candidate.y <= event.mouse_y < candidate.y + candidate.height):
+            continue
+        if candidate.type in {'UI', 'TOOLS', 'HEADER', 'TOOL_HEADER'}:
+            return candidate
+        if candidate.type == 'WINDOW':
+            region = candidate
+    return region
+
+
+def pick_scene_position(context, event):
+    """Return a world-space hit in the current viewport region, excluding platform helpers."""
+    region, view = context.region, context.region_data
+    if view is None:
+        return None
+    coords = event.mouse_x - region.x, event.mouse_y - region.y
+    origin = region_2d_to_origin_3d(region, view, coords)
+    direction = region_2d_to_vector_3d(region, view, coords)
+    hit, location, _, _, obj, _ = context.scene.ray_cast(
+        context.evaluated_depsgraph_get(), origin, direction,
+    )
+    if (
+        hit
+        and obj.visible_get(view_layer=context.view_layer, viewport=context.space_data)
+        and not helios_utils.platform_object_from_object(obj)
+        and not helios_utils.is_scanner_mount_object(obj)
+        and not helios_utils.is_scanner_fov_preview_object(obj)
+    ):
+        return location
+    return None
+
+
+def trajectory_curve_pick_count(context):
+    picker = _trajectory_curve_picker
+    if picker is not None and (context.window, context.scene) == picker._pick_context:
+        return len(picker._picked_points)
+    return None
+
+
 class ImportPlatformOperator(PlatformImportHelpers, bpy.types.Operator, ImportHelper):
     """
     Specify waypoints to create a linear trajectory and animate a platform.
@@ -1770,17 +1814,158 @@ class ImportPlatformOperator(PlatformImportHelpers, bpy.types.Operator, ImportHe
     filepath: bpy.props.StringProperty(subtype="FILE_PATH")
 
     def invoke(self, context, event):
-        if self.source == "STATIC":
+        if self.source in {"STATIC", "CURVE", "FINISH_CURVE"}:
             return self.execute(context)
-        elif self.source == "CURVE":
-            return self.execute(context)
+        elif self.source == "NEW_CURVE":
+            return self.start_curve_pick(context)
         elif self.source == "WAYPOINTS_FILE":
             context.window_manager.fileselect_add(self)
             return {'RUNNING_MODAL'}
         
         return {'CANCELLED'}
 
+    def start_curve_pick(self, context):
+        global _trajectory_curve_picker
+        from . import active_platform_object_for_ui_sync
+
+        if (context.area is None or context.area.type != 'VIEW_3D'
+                or context.mode != 'OBJECT' or context.scene.helios_platform_type == "tripod"):
+            return {'CANCELLED'}
+        if _trajectory_curve_picker is not None:
+            self.report({'WARNING'}, "Finish or cancel the current trajectory first.")
+            return {'CANCELLED'}
+
+        platform = active_platform_object_for_ui_sync(context)
+        self._platform_name = platform.name if platform is not None else ""
+        self._pick_context = context.window, context.scene
+        self._picked_points = []
+        self._preview_curve = None
+        self._last_pick_click = None
+        _trajectory_curve_picker = self
+        context.window.cursor_modal_set('CROSSHAIR')
+        context.window_manager.modal_handler_add(self)
+        context.area.tag_redraw()
+        return {'RUNNING_MODAL'}
+
+    def cancel(self, context):
+        global _trajectory_curve_picker
+        if _trajectory_curve_picker is self:
+            _trajectory_curve_picker = None
+            if self._preview_curve is not None:
+                try:
+                    data = self._preview_curve.data
+                    bpy.data.objects.remove(self._preview_curve, do_unlink=True)
+                    bpy.data.curves.remove(data)
+                except ReferenceError:
+                    pass
+                self._preview_curve = None
+            if context.window is not None:
+                context.window.cursor_modal_restore()
+            if context.area is not None:
+                context.area.tag_redraw()
+
+    def add_curve_point(self, context, point):
+        if self._preview_curve is None:
+            data = bpy.data.curves.new("Trajectory", 'CURVE')
+            data.dimensions = '3D'
+            spline = data.splines.new('BEZIER')
+            curve = bpy.data.objects.new("Trajectory", data)
+            curve.show_in_front = True
+            curve.hide_select = True
+            context.collection.objects.link(curve)
+            self._preview_curve = curve
+        else:
+            spline = self._preview_curve.data.splines[0]
+            spline.bezier_points.add(1)
+
+        control = spline.bezier_points[-1]
+        control.co = point
+        control.handle_left_type = 'AUTO'
+        control.handle_right_type = 'AUTO'
+        self._picked_points.append(point)
+
+    def modal(self, context, event):
+        if _trajectory_curve_picker is not self:
+            return {'CANCELLED', 'PASS_THROUGH'}
+        if (event.type == 'ESC' or context.area is None or context.area.type != 'VIEW_3D'
+                or (context.window, context.scene) != self._pick_context):
+            self.cancel(context)
+            return {'CANCELLED'}
+        if event.type != 'LEFTMOUSE' or event.value != 'PRESS':
+            return {'PASS_THROUGH'}
+
+        region = viewport_region_at_click(context.area, event)
+        previous_click = self._last_pick_click
+        self._last_pick_click = None
+        if region is None or region.type != 'WINDOW':
+            return {'PASS_THROUGH'}
+
+        now = time.monotonic()
+        if previous_click is not None:
+            previous_time, x, y = previous_click
+            inputs = context.preferences.inputs
+            # Blender sends both clicks as presses to modal operators.
+            if (
+                now - previous_time < inputs.mouse_double_click_time / 1000
+                and max(abs(event.mouse_x - x), abs(event.mouse_y - y)) <= inputs.drag_threshold_mouse
+            ):
+                if len(self._picked_points) >= 2:
+                    with context.temp_override(region=region):
+                        if 'FINISHED' in self.finish_curve_pick(context):
+                            return {'FINISHED'}
+                return {'RUNNING_MODAL'}
+
+        with context.temp_override(region=region):
+            point = pick_scene_position(context, event)
+        if point is not None:
+            self._last_pick_click = now, event.mouse_x, event.mouse_y
+            if not self._picked_points or (point - self._picked_points[-1]).length > 1e-8:
+                self.add_curve_point(context, point)
+                context.area.tag_redraw()
+        return {'RUNNING_MODAL'}
+
+    def finish_curve_pick(self, context):
+        picker = _trajectory_curve_picker
+        if (trajectory_curve_pick_count(context) or 0) < 2:
+            self.report({'WARNING'}, "Pick at least two distinct points first.")
+            return {'CANCELLED'}
+        scene = context.scene
+        if scene.platform_speed <= 0.0:
+            self.report({'ERROR'}, "Platform speed must be greater than zero.")
+            return {'CANCELLED'}
+
+        curve = picker._preview_curve
+        platform = scene.objects.get(picker._platform_name)
+        if platform is not None:
+            try:
+                points = self.curve_trajectory_waypoints(context, curve)
+            except ValueError as exc:
+                self.report({'ERROR'}, str(exc))
+                return {'CANCELLED'}
+
+        previous_curve = scene.trajectory_curve
+        scene.trajectory_curve = curve
+
+        if platform is not None:
+            self.animate_platform_waypoints(scene, platform, points, scene.platform_speed)
+            platform["trajectory_curve"] = curve
+            platform["trj_file_file"] = ""
+            platform["waypoints"] = [list(point) for point in points]
+            scene.frame_set(scene.frame_current, subframe=scene.frame_subframe)
+        elif 'FINISHED' not in bpy.ops.import_anim.heliosplatform('EXEC_DEFAULT', source="CURVE"):
+            scene.trajectory_curve = previous_curve
+            return {'CANCELLED'}
+
+        curve.hide_select = False
+        curve.show_in_front = False
+        picker._preview_curve = None
+        picker.cancel(context)
+        return {'FINISHED'}
+
     def execute(self, context):
+        if self.source == "FINISH_CURVE":
+            return self.finish_curve_pick(context)
+
         scene = context.scene
         platform_type = scene.helios_platform_type
         curve_obj = None
@@ -2338,37 +2523,16 @@ class SetTripodPositionByClickOperator(bpy.types.Operator):
         if event.type != 'LEFTMOUSE' or event.value != 'PRESS':
             return {'PASS_THROUGH'}
 
-        region = None
-        for candidate in area.regions:
-            if not (candidate.x <= event.mouse_x < candidate.x + candidate.width
-                    and candidate.y <= event.mouse_y < candidate.y + candidate.height):
-                continue
-            if candidate.type in {'UI', 'TOOLS', 'HEADER', 'TOOL_HEADER'}:
-                self.cancel(context)
-                return {'CANCELLED'}
-            if candidate.type == 'WINDOW':
-                region = candidate
+        region = viewport_region_at_click(area, event)
         if region is None:
             return {'PASS_THROUGH'}
+        if region.type != 'WINDOW':
+            self.cancel(context)
+            return {'CANCELLED'}
 
         with context.temp_override(region=region):
-            view = context.region_data
-            if view is None:
-                return {'PASS_THROUGH'}
-            coords = event.mouse_x - region.x, event.mouse_y - region.y
-            origin = region_2d_to_origin_3d(region, view, coords)
-            direction = region_2d_to_vector_3d(region, view, coords)
-            scene = context.scene
-            hit, location, _, _, obj, _ = scene.ray_cast(
-                context.evaluated_depsgraph_get(), origin, direction,
-            )
-            if (
-                not hit
-                or not obj.visible_get(view_layer=context.view_layer, viewport=context.space_data)
-                or helios_utils.platform_object_from_object(obj)
-                or helios_utils.is_scanner_mount_object(obj)
-                or helios_utils.is_scanner_fov_preview_object(obj)
-            ):
+            location = pick_scene_position(context, event)
+            if location is None:
                 context.window_manager.popup_menu(
                     lambda menu, _: menu.layout.label(
                         text="Click an object from the scene to place the tripod. ESC to cancel.", icon='INFO',
@@ -2379,6 +2543,7 @@ class SetTripodPositionByClickOperator(bpy.types.Operator):
             from . import active_platform_object_for_ui_sync, platform_type_from_platform_object
 
             platform = active_platform_object_for_ui_sync(context)
+            scene = context.scene
             scene.tripod_x, scene.tripod_y, scene.tripod_z = location
             self.cancel(context)
             if platform_type_from_platform_object(platform) == "tripod":
