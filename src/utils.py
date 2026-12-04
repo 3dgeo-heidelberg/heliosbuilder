@@ -8,17 +8,21 @@ import numpy as np
 import re
 import subprocess
 from importlib import resources
+from contextlib import chdir
+from tempfile import TemporaryDirectory
 from mathutils import Matrix, Vector
 from .helios_runtime import runtime_installed, runtime_paths
 
 try:
-    from helios.platforms import PLATFORM_REGISTRY
-    from helios.scanner import SCANNER_REGISTRY
-    from helios.scanner import ScannerSettings, scanner_from_name
-    from helios.scene import Material as HeliosMaterial
-    from helios.settings import LogVerbosity, OutputFormat
-    from helios.validation import validate_xml_file
-except ImportError as exc:
+    # Keep the wheel's import-time default out of Blender's working directory.
+    with TemporaryDirectory(prefix="heliosbuilder-import-") as directory, chdir(directory):
+        from helios.platforms import PLATFORM_REGISTRY
+        from helios.scanner import SCANNER_REGISTRY
+        from helios.scanner import ScannerSettings, scanner_from_name
+        from helios.scene import Material as HeliosMaterial
+        from helios.settings import LogVerbosity, OutputFormat
+        from helios.validation import validate_xml_file
+except (ImportError, OSError) as exc:
     PLATFORM_REGISTRY = {}
     SCANNER_REGISTRY = {}
     HELIOS_IMPORT_ERROR = str(exc)

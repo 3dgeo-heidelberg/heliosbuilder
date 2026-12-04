@@ -65,7 +65,7 @@ def install_helios(*, repair=False):
     version = python_version()
     build = WHEEL_BUILDS.get((sys.platform, version))
     if build is None or platform.machine().lower() not in {"x86_64", "amd64"}:
-        raise RuntimeError("HELIOS++ setup supports Blender 5.0–5.2 on Linux and Windows x64.")
+        raise RuntimeError("HELIOS++ setup supports Blender 5.0-5.3 on Linux and Windows x64.")
 
     env_dir, _packages, venv_python = runtime_paths()
     python = bundled_python()
@@ -89,10 +89,12 @@ def install_helios(*, repair=False):
         if reinstall:
             command.append("--force-reinstall")
         subprocess.run([*command, str(wheel)], check=True)
-    subprocess.run(
-        [str(venv_python), "-I", "-c", "import helios, _helios, laspy, lazrs"],
-        check=True,
-    )
+        # This wheel creates its default "output" directory at import time.
+        subprocess.run(
+            [str(venv_python), "-I", "-c", "import helios, _helios, laspy, lazrs"],
+            cwd=temp_dir,
+            check=True,
+        )
     ready.touch()
 
 
