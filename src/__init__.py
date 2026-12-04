@@ -208,7 +208,7 @@ def update_platform_type(self, context):
     platform_obj = active_platform_object_for_ui_sync(context)
     locked_platform_type = platform_type_from_platform_object(platform_obj)
     if platform_obj is not None:
-        platform_mode = platform_obj.get("platform_mode") or platform_mode_from_name(locked_platform_type)
+        platform_mode = platform_obj.get("platform_mode") or get_platform_mode(locked_platform_type)
         if platform_mode and scene.platform_mode != platform_mode:
             scene.platform_mode = platform_mode
 
@@ -348,6 +348,11 @@ def platform_type_from_platform_object(platform_obj):
         return None
 
     platform_type = platform_obj.get("helios_platform_type")
+    if platform_type == "simple_linearpath":
+        mode = platform_obj.get("platform_mode") or get_platform_scanner_mode(
+            platform_type, platform_obj.get("scannerStgs_name"),
+        )
+        return linearpath_platform_choice(platform_type, mode)
     if platform_type:
         return platform_type
 
@@ -557,6 +562,7 @@ def addon_classes():
         ImportSceneOperator,
         ImportFromScript,
         ImportPlatformOperator,
+        SetTripodPositionByClickOperator,
         ScannerSettingsToPlatformOperator,
         SetRotationAnglesFromSelectionOperator,
         ResetScannerMountOperator,

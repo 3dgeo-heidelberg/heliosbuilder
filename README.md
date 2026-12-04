@@ -42,7 +42,7 @@ The **heliosbuilder** panel is available in the 3D Viewport sidebar. It is organ
 2. Choose the output directory at the top of the **heliosbuilder** panel.
 3. Configure and add a platform. Add a trajectory when using a moving platform.
 4. Select the platform, then choose a scanner profile and adjust its settings if needed.
-5. Select the scene mesh objects that should be included in the survey.
+5. Select specific scene meshes, or leave them unselected to use all visible scene meshes.
 6. Optionally enable **Live Preview** before running.
 7. Choose one of the survey actions:
    - **Create** saves a standalone HELIOS++ Python script and its scene files.

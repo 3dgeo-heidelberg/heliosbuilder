@@ -238,7 +238,9 @@ class HELIOS_Platform_SubPanel(HELIOSRuntimePanel, bpy.types.Panel):
     def draw(self, context):
         sync_active_platform_for_panel_draw(context)
         layout = self.layout
-        layout.enabled = context.active_object is None or context.active_object.type != 'CURVE'
+        point_count = trajectory_curve_pick_count(context)
+        picking = point_count is not None
+        layout.enabled = picking or context.active_object is None or context.active_object.type != 'CURVE'
         scene = context.scene
         if not require_scene_properties(
             layout,
@@ -259,7 +261,7 @@ class HELIOS_Platform_SubPanel(HELIOSRuntimePanel, bpy.types.Panel):
             return
 
         platform_type_row = layout.row()
-        platform_type_row.enabled = active_platform_for_panel_draw(context) is None
+        platform_type_row.enabled = not picking and active_platform_for_panel_draw(context) is None
         platform_type_row.prop(scene, "helios_platform_type", text="Platform")
 
         if scene.helios_platform_type == "tripod":
@@ -268,6 +270,8 @@ class HELIOS_Platform_SubPanel(HELIOSRuntimePanel, bpy.types.Panel):
             row.prop(scene, "tripod_x", text="X")
             row.prop(scene, "tripod_y", text="Y")
             row.prop(scene, "tripod_z", text="Z")
+
+            layout.operator(SetTripodPositionByClickOperator.bl_idname)
 
             # Just a button to execute the tripod positioning without file import
             row = layout.row(align=True)
@@ -281,7 +285,7 @@ class HELIOS_Platform_SubPanel(HELIOSRuntimePanel, bpy.types.Panel):
 
             # To select speed for the platform movement along the trajectory
             row = col.row(align=True)
-            row.enabled = scene.helios_platform_type not in {"vehicle_linearpath", "copter_linearpath"}
+            row.enabled = not picking and scene.helios_platform_type not in {"vehicle_linearpath", "copter_linearpath"}
             row_split = row.split(factor=0.9, align=True)
             left_side = row_split.row(align=True)
             left_side.prop(scene, "platform_speed", text="Speed")
@@ -289,6 +293,7 @@ class HELIOS_Platform_SubPanel(HELIOSRuntimePanel, bpy.types.Panel):
 
             # To import the trajectory file and execute the animation
             row = col.row(align=True)
+            row.enabled = not picking
             # Fixed-width label
             label_col = row.row(align=True)
             label_col.ui_units_x = 6.0
@@ -306,11 +311,12 @@ class HELIOS_Platform_SubPanel(HELIOSRuntimePanel, bpy.types.Panel):
 
             # To select a curve object in the scene and use it as the trajectory
             row = col.row(align=True)
+            row.enabled = not picking
             # Fixed-width label
             label_col = row.row(align=True)
             label_col.ui_units_x = 6.0
             label_col.alignment = 'LEFT'
-            label_col.label(text="Curve:")
+            label_col.label(text="Existing curve:")
             # Stretch to fill remaining space
             prop_col = row.row(align=True)
             prop_col.prop(scene, "trajectory_curve", text="")
@@ -320,6 +326,25 @@ class HELIOS_Platform_SubPanel(HELIOSRuntimePanel, bpy.types.Panel):
                 icon='CURVE_DATA',
             )
             op_curve.source = "CURVE"
+
+            # To create a new curve for the trajectory
+            row = col.row(align=True)
+            # Fixed-width label
+            label_col = row.row(align=True)
+            label_col.ui_units_x = 6.0
+            label_col.alignment = 'LEFT'
+            label_col.label(text="New curve:")
+            button = row.row(align=True)
+            button.enabled = not picking or point_count >= 2
+            op_new_curve = button.operator(
+                ImportPlatformOperator.bl_idname,
+                text="Finish" if picking else "Create",
+                icon='CURVE_BEZCURVE',
+            )
+            op_new_curve.source = "FINISH_CURVE" if picking else "NEW_CURVE"
+            if picking:
+                col.label(text=f"{point_count} picked · Esc to cancel")
+                col.label(text="Double-click to finish")
 
 class HELIOS_Material_SubPanel(HELIOSRuntimePanel, bpy.types.Panel):
     bl_label = "Advanced Material Properties"

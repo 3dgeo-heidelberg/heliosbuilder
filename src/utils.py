@@ -57,7 +57,8 @@ HELIOS_MTL_KEYS = (
 HELIOS_OBJECT_SETTINGS_KEY = "__all__"
 _ENUM_ITEM_CACHE = {}
 _SCANNER_FOV_MOUNT_SIGNATURE = None
-SUPPORTED_PLATFORM_KEYS = ("tripod", "simple_linearpath")
+LINEARPATH_MODES = {"simple_linearpath_mls": "MLS", "simple_linearpath_als": "ALS"}
+SUPPORTED_PLATFORM_KEYS = ("tripod", *LINEARPATH_MODES)
 FIXED_FOV_HALF_ANGLES = {
     "livox_mid40": (19.2, 19.2),
     "livox_mid70": (35.2, 35.2),
@@ -553,13 +554,13 @@ def get_platform_items(self, context):
     """Populate supported platforms from the registry bundled with HELIOS."""
     items = []
     for platform_key in SUPPORTED_PLATFORM_KEYS: # We only support simple platforms for now
-        if platform_key not in PLATFORM_REGISTRY:
+        if platform_registry_key(platform_key) not in PLATFORM_REGISTRY:
             continue
         platform = get_platform_definition("", platform_key)
         display_name = platform.get("name") if platform is not None else platform_key
         platform_type = platform.get("type") if platform is not None else ""
         description = f"HELIOS platform type: {platform_type}" if platform_type else ""
-        items.append((platform_key, display_name or platform_key, description))
+        items.append((platform_key, LINEARPATH_MODES.get(platform_key, display_name or platform_key), description))
 
     if not items:
         items = [('NONE', "HELIOS unavailable", HELIOS_IMPORT_ERROR)]
@@ -625,8 +626,19 @@ def normalize_helios_xml_id(xml_id):
     return str(xml_id or "").strip().lower().replace("-", "_")
 
 
+def platform_registry_key(platform_key):
+    return "simple_linearpath" if platform_key in LINEARPATH_MODES else platform_key
+
+
+def linearpath_platform_choice(platform_key, mode):
+    if platform_key == "simple_linearpath" and mode in {"MLS", "ALS"}:
+        return f"{platform_key}_{mode.lower()}"
+    return platform_key
+
+
 def get_platform_definition(root_path, platform_key):
     """Load a predefined platform from HELIOS's bundled XML resource."""
+    platform_key = platform_registry_key(platform_key)
     if not platform_key or platform_key not in PLATFORM_REGISTRY:
         return None
 
@@ -654,6 +666,8 @@ def get_platform_definition(root_path, platform_key):
 
 def get_platform_mode(platform_key):
     """Infer the add-on survey mode from a bundled HELIOS platform definition."""
+    if platform_key in LINEARPATH_MODES:
+        return LINEARPATH_MODES[platform_key]
     platform = get_platform_definition("", platform_key)
     platform_type = (platform.get("type") if platform is not None else "").lower()
     platform_key = (platform_key or "").lower()
@@ -679,8 +693,9 @@ def get_scanner_family(scanner_key):
 
 def get_platform_scanner_mode(platform_key, scanner_key):
     """Resolve TLS, MLS, or ALS from the platform and scanner profiles."""
-    if get_platform_mode(platform_key) == "TLS":
-        return "TLS"
+    mode = get_platform_mode(platform_key)
+    if mode == "TLS" or platform_key in LINEARPATH_MODES:
+        return mode
     return "ALS" if get_scanner_family(scanner_key) == "ALS" else "MLS"
 
 
@@ -873,7 +888,12 @@ def reset_scanner_mount(scene, platform_obj, mount_obj=None):
         return None
 
     scan_type = platform_obj.get("platform_mode", getattr(scene, "platform_mode", "TLS"))
-    mount_obj.location = get_platform_scanner_mount_offset(scene, platform_obj)
+    offset = get_platform_scanner_mount_offset(scene, platform_obj)
+    platform_key = platform_obj.get("helios_platform_type", getattr(scene, "helios_platform_type", ""))
+    if platform_obj.type == 'MESH' and platform_registry_key(platform_key) == "simple_linearpath":
+        height = max if scan_type == "MLS" else min
+        offset.z = height((vertex.co.z for vertex in platform_obj.data.vertices), default=offset.z)
+    mount_obj.location = offset
     mount_obj.rotation_mode = 'XYZ'
     mount_obj.rotation_euler = scanner_mount_preset_rotation(
         scene,
