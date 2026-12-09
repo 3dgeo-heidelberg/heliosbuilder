@@ -175,7 +175,7 @@ def _build_scanner_settings(leg):
     import helios
 
     parameters = {
-        "trajectory_time_interval": 0.0 * helios.units.s,
+        "trajectory_time_interval": 0.01 * helios.units.s,
     }
     if leg.advanced_enabled:
         parameters["pulse_frequency"] = leg.pulse_frequency * helios.units.Hz
