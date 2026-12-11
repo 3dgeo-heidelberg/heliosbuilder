@@ -32,7 +32,6 @@ ADVANCED_SCANNER_SETTING_KEYS = (
     "scannerStgs_pulse_freq",
     "scannerStgs_scan_angle",
     "scannerStgs_scan_freq",
-    "scannerStgs_beam_divergence_angle",
     "scannerStgs_vertical_res",
     "scannerStgs_horizontal_res",
 )
@@ -893,7 +892,6 @@ def apply_script_scanner_settings_to_scene(scene, script_data):
         "horizontal_resolution": ("scannerStgs_horizontal_res", float),
         "rotation_start_angle": ("scannerStgs_rotation_start_angle", float),
         "rotation_stop_angle": ("scannerStgs_rotation_stop_angle", float),
-        "beam_divergence_angle": ("scannerStgs_beam_divergence_angle", float),
         "min_vertical_angle": ("scannerStgs_min_vertical_angle", float),
         "max_vertical_angle": ("scannerStgs_max_vertical_angle", float),
     }
@@ -915,7 +913,6 @@ def apply_script_scanner_settings_to_scene(scene, script_data):
         "head_rotation",
         "vertical_resolution",
         "horizontal_resolution",
-        "beam_divergence_angle",
     }
     scene.scannerStgs_advanced_enabled = any(
         key in scanner_settings
@@ -2415,7 +2412,6 @@ class ScannerSettingsToPlatformOperator(bpy.types.Operator):
             obj["scannerStgs_scan_freq"] = scene.scannerStgs_scan_freq
             obj["scannerStgs_vertical_res"] = scene.scannerStgs_vertical_res
             obj["scannerStgs_horizontal_res"] = scene.scannerStgs_horizontal_res
-            obj["scannerStgs_beam_divergence_angle"] = scene.scannerStgs_beam_divergence_angle
 
             #obj["scannerStgs_name"] = dict_scanners[scene.scannerStgs_name.lower()]
             obj["scannerStgs_name"] = scene.scannerStgs_name
@@ -2592,9 +2588,9 @@ def survey_scene_meshes(context):
 def sample_scene_motions(context, objects):
     """Sample rigid world-space motion over the scene's Start/End frames."""
     scene = context.scene
-    fps = scene.render.fps / (scene.render.fps_base or 1.0)
     original_frame, original_subframe = scene.frame_current, scene.frame_subframe
-    previous = {}
+    objects = tuple(objects)
+    previous = []
     initial_geometry = {}
     motions = {obj.name: [] for obj in objects}
     moving = set()
@@ -2602,23 +2598,42 @@ def sample_scene_motions(context, objects):
         for frame in range(scene.frame_start, scene.frame_end + 1):
             scene.frame_set(frame)
             depsgraph = context.evaluated_depsgraph_get()
+            current = []
             for obj in objects:
                 evaluated = obj.evaluated_get(depsgraph)
                 matrix = evaluated.matrix_world.copy()
-                location, rotation, scale = matrix.decompose()
-                check_geometry = obj.name not in previous or obj.modifiers or obj.data.shape_keys
+                current.append((matrix, *matrix.decompose()))
+
+            matrices = np.asarray([sample[0] for sample in current])
+            scales = np.asarray([sample[3] for sample in current])
+            if previous:
+                same_scale = np.isclose(scales, old_scales, rtol=0, atol=1e-6).all(axis=1)
+                same_elements = np.isclose(old_matrices, matrices, rtol=0, atol=1e-8)
+                same_linear = same_elements[:, :3, :3].all(axis=(1, 2))
+                same_transform = same_elements.all(axis=(1, 2))
+                deltas, expected = [], []
+                # Keep mathutils' quaternion and matrix arithmetic for the rigid motion.
+                for (_, _, rotation, _), (old_matrix, _, old_rotation, _) in zip(current, previous):
+                    delta = rotation @ old_rotation.inverted()
+                    if delta.w < 0:
+                        delta.negate()
+                    deltas.append(delta)
+                    expected.append(delta.to_matrix() @ old_matrix.to_3x3())
+                rigid = np.isclose(np.asarray(expected), matrices[:, :3, :3], rtol=0, atol=1e-6).all(axis=(1, 2))
+
+            for index, (obj, (matrix, location, _, _)) in enumerate(zip(objects, current)):
+                check_geometry = not previous or obj.modifiers or obj.data.shape_keys
                 if check_geometry:
                     mesh = snapshot_blender_mesh(obj, depsgraph)
                     # Remove the object transform to detect changing geometry.
                     inverse = np.asarray(matrix.inverted_safe())
                     vertices = mesh.vertices @ inverse[:3, :3].T + inverse[:3, 3]
-                if obj.name not in previous:
+                if not previous:
                     initial_geometry[obj.name] = (vertices, mesh.triangles)
                 else:
-                    old_location, old_rotation, old_scale, old_matrix = previous[obj.name]
                     base_vertices, base_triangles = initial_geometry[obj.name]
                     if (
-                        not np.allclose(scale, old_scale, rtol=0, atol=1e-6)
+                        not same_scale[index]
                         or (check_geometry and (
                             vertices.shape != base_vertices.shape
                             or not np.array_equal(mesh.triangles, base_triangles)
@@ -2626,23 +2641,20 @@ def sample_scene_motions(context, objects):
                         ))
                     ):
                         raise ValueError(f"{obj.name}: animated scale or mesh deformation is not supported.")
-                    delta = rotation @ old_rotation.inverted()
-                    if delta.w < 0:
-                        delta.negate()
+                    delta = deltas[index]
                     axis = Vector((delta.x, delta.y, delta.z))
                     angle = 2.0 * math.atan2(axis.length, delta.w)
                     axis = axis.normalized() if axis.length > 1e-12 else Vector((0, 0, 1))
-                    if np.allclose(old_matrix.to_3x3(), matrix.to_3x3(), rtol=0, atol=1e-8):
+                    if same_linear[index]:
                         angle = 0.0
+                    old_location = previous[index][1]
                     translation = location - old_location
-                    # Check that the world transform really differs by a rigid motion.
-                    expected = delta.to_matrix() @ old_matrix.to_3x3()
-                    if not np.allclose(expected, matrix.to_3x3(), rtol=0, atol=1e-6):
+                    if not rigid[index]:
                         raise ValueError(f"{obj.name}: changing shear is not supported.")
-                    if not np.allclose(old_matrix, matrix, rtol=0, atol=1e-8):
+                    if not same_transform[index]:
                         moving.add(obj.name)
                     motions[obj.name].append((tuple(axis), math.degrees(angle), tuple(old_location), tuple(translation)))
-                previous[obj.name] = (location, rotation, scale, matrix)
+            previous, old_matrices, old_scales = current, matrices, scales
     finally:
         scene.frame_set(original_frame, subframe=original_subframe)
     return {name: motions[name] for name in moving}
@@ -2987,8 +2999,6 @@ class CreateHeliosScriptOperator(bpy.types.Operator):
                             rotation_stop = 0.0
                         script_file.write("    rotation_start_angle={:.2f} * helios.units.deg,\n".format(rotation_start))
                         script_file.write("    rotation_stop_angle={:.2f} * helios.units.deg,\n".format(rotation_stop))
-                        if advanced_settings_enabled:
-                            script_file.write("    beam_divergence_angle={:.5f} * helios.units.rad,\n".format(platform_object["scannerStgs_beam_divergence_angle"]))
                         if not fixed_vertical_channels:
                             min_vertical_angle = platform_object["scannerStgs_min_vertical_angle"]
                             max_vertical_angle = platform_object["scannerStgs_max_vertical_angle"]
@@ -3312,13 +3322,6 @@ def snapshot_survey_leg(platform_object, scene):
         ),
         vertical_resolution=vertical_resolution,
         horizontal_resolution=horizontal_resolution,
-        beam_divergence_angle=float(
-            _platform_setting(
-                platform_object,
-                scene,
-                "scannerStgs_beam_divergence_angle",
-            )
-        ),
     )
 
 

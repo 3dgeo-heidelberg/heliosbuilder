@@ -60,7 +60,6 @@ class LegSnapshot:
     scan_frequency: float
     vertical_resolution: float
     horizontal_resolution: float
-    beam_divergence_angle: float
 
 
 @dataclass
@@ -206,10 +205,6 @@ def _build_scanner_settings(leg):
         min_vertical_angle=leg.min_vertical_angle * helios.units.deg,
         max_vertical_angle=leg.max_vertical_angle * helios.units.deg,
     )
-    if leg.advanced_enabled:
-        parameters["beam_divergence_angle"] = (
-            leg.beam_divergence_angle * helios.units.rad
-        )
 
     return helios.ScannerSettings(**parameters)
 
