@@ -1394,7 +1394,6 @@ def get_installed_scanner_defaults(scanner_key):
 
     return {
         "scannerStgs_pulse_freq": pulse_frequency,
-        "scannerStgs_beam_divergence_angle": _helios_number(scanner, "beam_divergence"),
         "scannerStgs_head_rotation": head_rotation,
         "scannerStgs_scan_freq": scan_frequency,
         "scannerStgs_scan_angle": scan_angle,

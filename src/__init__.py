@@ -704,7 +704,6 @@ def register():
     scene.scannerStgs_min_vertical_angle = FloatProperty(name="Min Vertical Angle", default=-40, min=-90, max=90, update=update_scanner_min_vertical_angle, description="Independent minimum and maximum vertical scan angle. Can be positive or negative. Scan Angle=30 would correspond to 'Min Vertical Angle'=-30 and 'Max Vertical Angle' = 30")
     scene.scannerStgs_max_vertical_angle = FloatProperty(name="Max Vertical Angle", default=60, min=-90, max=90, update=update_scanner_max_vertical_angle, description="Independent minimum and maximum vertical scan angle. Can be positive or negative. Scan Angle=30 would correspond to 'Min Vertical Angle'=-30 and 'Max Vertical Angle' = 30")
     scene.scannerStgs_scan_freq = FloatProperty(name="Scan Frequency", default=get_scanner_setting_default("scan_frequency", 200.0), update=update_scanner_settings, description="Number of scan lines per second")
-    scene.scannerStgs_beam_divergence_angle = FloatProperty(name="Beam Divergence Angle", default=get_scanner_setting_default("beam_divergence_angle", 0.003), update=update_scanner_settings, precision=5, description="The 1/e² beam divergence full-angle from HELIOS ScannerSettings.")
     scene.scannerStgs_trajectory_time_interval = FloatProperty(name="Trajectory Time Interval", default=get_scanner_setting_default("trajectory_time_interval", 0.01), update=update_scanner_settings, description="Time interval for the trajectory output file. If this is set to 0, no trajectory is written. For a measurement frequency of 100 Hz, enter 0.01")
     # From HELIOS++ wiki: If the verticalResolution_deg or horizontalResolution_deg cannot be achieved due to scanner constraints (e.g. due to the scanFreqMin_Hz/scanFreqMax_Hz or the headRotatePerSecMax_deg values defined above), an error message will be printed and execution will be stopped.
     scene.scannerStgs_vertical_res = FloatProperty(name="Vertical Resolution", default=get_scanner_setting_default("vertical_resolution", 0.0), update=update_scanner_settings, precision=4, description="Targeted resolution in degrees within the scan plane.")
@@ -843,7 +842,7 @@ def unregister():
         "scannerStgs_max_duration", "scannerStgs_pulse_freq",
         "scannerStgs_pulse_freq_choice", "scannerStgs_scan_angle",
         "scannerStgs_min_vertical_angle", "scannerStgs_max_vertical_angle",
-        "scannerStgs_scan_freq", "scannerStgs_beam_divergence_angle",
+        "scannerStgs_scan_freq",
         "scannerStgs_trajectory_time_interval", "scannerStgs_vertical_res",
         "scannerStgs_horizontal_res", "scannerFov_preview_enabled",
         "scannerFov_preview_range", "script_path",

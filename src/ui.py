@@ -496,7 +496,6 @@ class HELIOS_Scanner_Advanced_SubPanel(HELIOSRuntimePanel, bpy.types.Panel):
             "scannerStgs_horizontal_res",
             "scannerStgs_vertical_res",
             "scannerStgs_scan_angle",
-            "scannerStgs_beam_divergence_angle",
         ):
             return
 
@@ -573,13 +572,6 @@ class HELIOS_Scanner_Advanced_SubPanel(HELIOSRuntimePanel, bpy.types.Panel):
         left_side = row_split.row(align=True)
         left_side.prop(scene, "scannerStgs_scan_angle", text="Scan angle")
         row_split.label(text="   °")
-
-        col.separator()
-        row = col.row(align=True)
-        row_split = row.split(factor=0.9, align=True)
-        left_side = row_split.row(align=True)
-        left_side.prop(scene, "scannerStgs_beam_divergence_angle", text="Beam Divergence")
-        row_split.label(text="rad")
 
 class HELIOS_ExportScript_SubPanel(HELIOSRuntimePanel, bpy.types.Panel):
     bl_label = "Export script"
