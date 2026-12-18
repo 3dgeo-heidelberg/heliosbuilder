@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="description"
+        content="HELIOS++ Blender extension to create and export your surveys with direct API execution in a GUI.">
+  <meta name="keywords" content="heliosbuilder, helios, blender, LiDAR">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="./static/css/bulma.min.css">
+  <link rel="stylesheet" href="./static/css/bulma-carousel.min.css">
+  <link rel="stylesheet" href="./static/css/index.css">
+
+  <script defer src="./static/js/fontawesome.all.min.js"></script>
+  <script src="./static/js/bulma-carousel.min.js"></script>
+  <script defer src="./static/js/index.js"></script>
+</head>
+<body id="overview">
+<main>
+<section class="hero publication-hero">
+  <div class="hero-body">
+    <img src="./static/images/heliosbuilder_logo.png" class="heliosbuilder_logo-image" alt="heliosbuilder's logo." style="width: 500px; height: auto; margin: 0 auto; display: block;">
+    <br>
+    <div class="container is-max-desktop">
+      <div class="columns is-centered">
+        <div class="column has-text-centered">
+          <div class="is-size-5 publication-authors">
+            <span class="author-block">
+              <a href="https://orcid.org/0009-0007-6019-4336">William Albert</a><sup>1,2</sup>,
+            </span>
+            <span class="author-block">
+              <a href="https://orcid.org/0000-0001-5849-1461">Bernhard Höfle</a><sup>1,2</sup>
+            </span>
+          </div>
+          <div class="publication-authors affiliations">
+            <span>
+              <sup>1</sup>
+              <a href="https://www.geog.uni-heidelberg.de/en/3dgeo">3DGeo Research Group</a>, Institute of Geography, Heidelberg University <br>
+            </span>
+            <span>
+              <sup>2</sup>
+              Interdisciplinary Center for Scientific Computing (IWR), Heidelberg University
+            </span>
+          </div>
+          <div class="column has-text-centered">
+            <div class="publication-links">
+              </span>
+              <!-- Code Link. -->
+              <span class="link-block">
+                <a href="https://github.com/3dgeo-heidelberg/heliosbuilder"
+                   class="external-link button is-normal is-rounded is-dark">
+                  <span class="icon">
+                      <i class="fab fa-github"></i>
+                  </span>
+                  <span>Code</span>
+                  </a>
+              </span>
+              <!-- Release Link. -->
+              <span class="link-block">
+                <a href="https://github.com/3dgeo-heidelberg/heliosbuilder/releases"
+                   class="external-link button is-normal is-rounded is-dark">
+                  <span class="icon">
+                      <i class="fas fa-box-open"></i>
+                  </span>
+                  <span>Release</span>
+                </a>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="hero teaser">
+  <div class="container is-max-desktop">
+    <div class="hero-body">
+      <video class="video" id="teaser" autoplay muted loop playsinline height="100%">
+        <source src="./static/videos/heliosbuilder_teaser.mp4"
+                type="video/mp4">
+      </video>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container is-max-desktop">
+    <!-- Summary. -->
+    <div class="columns is-centered has-text-centered">
+      <div class="column is-four-fifths">
+        <h2 class="title is-3">Summary</h2>
+        <div class="content has-text-justified">
+          <p>
+            <b>heliosbuilder</b> is an open-source Blender extension for designing and running virtual LiDAR surveys with <a href="https://github.com/3dgeo-heidelberg/helios">HELIOS++</a>. Easily set up TLS, MLS, or ALS/UAV surveys directly in Blender.
+
+            Select a platform, add a scanner, and run the survey directly in Blender. With a live preview of your survey. The point cloud takes shape as the simulation runs, making it easy to assess scan coverage even before the survey finishes.
+
+            Surveys can also be exported as Python scripts to easily share and use HELIOS++ outside Blender.
+          </p>
+          <p>
+            <b>Installation instructions can be found in our official</b> <a href="https://github.com/3dgeo-heidelberg/heliosbuilder#-installation-windows-and-linux"><b>GitHub repository</b></a>.
+          </p>
+        </div>
+      </div>
+    </div>
+    <!--/ Summary. -->
+  </div>
+</section>
+
+
+<section class="section" id="demo-videos">
+  <div class="container is-max-desktop">
+    <div class="columns is-centered has-text-centered">
+      <div class="column is-four-fifths">
+        <h2 class="title is-3">Demo Videos</h2>
+      </div>
+    </div>
+    
+    <div class="buttons is-centered">
+      <button type="button" class="button is-dark is-rounded" data-target="TLS" aria-pressed="true">Terrestrial laser scanning (TLS)</button>
+      <button type="button" class="button is-dark is-rounded" data-target="MLS" aria-pressed="false">Mobile laser scanning (MLS)</button>
+      <button type="button" class="button is-dark is-rounded" data-target="ALS" aria-pressed="false">Airborne laser scanning (ALS)</button>
+    </div>
+
+    <div class="carousel results-carousel" aria-label="Laser scanning demos">
+      <div class="item" data-demo="TLS">
+        <video class="video" aria-label="Terrestrial laser scanning (TLS)" controls muted loop playsinline preload="metadata">
+          <source src="./static/videos/TLS.mp4" type="video/mp4">
+        </video>
+      </div>
+      <div class="item" data-demo="MLS">
+        <video class="video" aria-label="Mobile laser scanning (MLS)" controls muted loop playsinline preload="metadata">
+          <source src="./static/videos/MLS.mp4" type="video/mp4">
+        </video>
+      </div>
+      <div class="item" data-demo="ALS">
+        <video class="video" aria-label="Airborne laser scanning (ALS)" controls muted loop playsinline preload="metadata">
+          <source src="./static/videos/ALS.mp4" type="video/mp4">
+        </video>
+      </div>
+    </div>
+  </div>
+</section>
+
+
+<section class="section">
+  <div class="container is-max-desktop">
+    <div class="columns is-centered has-text-centered">
+      <div class="column is-four-fifths">
+        <h2 class="title is-3">Related Links</h2>
+            <div class="content has-text-justified">
+              <p>
+                <a href="https://github.com/3dgeo-heidelberg/helios">HELIOS++</a> has <a href="https://heliospp.readthedocs.io/en/latest/index.html"> extensive documentation</a> including tutorials and an API reference for running surveys outside Blender for more specific use cases.
+              </p>
+            </div>
+          </div>
+        </div>
+  </div>
+</section>
+
+
+
+
+
+
+<section class="section" id="BibTeX">
+  <div class="container is-max-desktop content">
+    <h2 class="title">BibTeX</h2>
+    <pre><code>@software{albert2027heliosbuilder,
+  author    = {Albert, William and Höfle, Bernhard},
+  title     = {heliosbuilder: A Blender Extension for Creating and Exporting LiDAR Surveys with Direct API Execution in a GUI},
+  url       = {https://github.com/3dgeo-heidelberg/heliosbuilder},
+  year      = {2027},
+}</code></pre>
+  </div>
+</section>
+
+</main>
+<footer class="footer">
+  <div class="container">
+    <div class="columns is-centered">
+      <div class="column is-8">
+        <div class="content">
+
+          <p>
+            This page was built using the <a href="https://github.com/eliahuhorwitz/Academic-project-page-template" target="_blank">Academic Project Page Template</a> which was adopted from the <a href="https://nerfies.github.io" target="_blank">Nerfies</a> project page.
+            You are free to borrow the source code of this website, we just ask that you link back to this page in the footer. <br> This website is licensed under a <a rel="license"  href="http://creativecommons.org/licenses/by-sa/4.0/" target="_blank">Creative
+            Commons Attribution-ShareAlike 4.0 International License</a>.
+          </p>
+
+        </div>
+      </div>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>
